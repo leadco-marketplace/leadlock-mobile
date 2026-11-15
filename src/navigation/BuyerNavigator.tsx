@@ -50,7 +50,11 @@ function BuyerTabs() {
   const { mode } = useTheme();
   const C = mode === 'light' ? LightColors : mode === 'inner-light' ? InnerLightColors : DarkColors;
   return (
+    // key={mode} fully remounts the tab bar on an appearance change, so it is
+    // always rebuilt from the current palette — React Navigation otherwise keeps
+    // the bar's background/tint from its first mount even when screenOptions change.
     <Tab.Navigator
+      key={mode}
       screenOptions={{
         headerShown: false,
         tabBarStyle: {

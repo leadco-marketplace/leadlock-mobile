@@ -63,7 +63,11 @@ export function ProviderNavigator() {
   const { mode } = useTheme();
   const C = paletteFor(mode);
   return (
+    // key={mode} fully remounts the tab bar on an appearance change so it is
+    // always rebuilt from the current palette (RN otherwise keeps the first
+    // mount's background/tint even when screenOptions change).
     <Tab.Navigator
+      key={mode}
       screenOptions={{
         headerShown: false,
         tabBarStyle: {
