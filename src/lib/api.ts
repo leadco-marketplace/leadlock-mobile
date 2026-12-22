@@ -659,9 +659,11 @@ export const walletApi = {
     }),
 
   // NATIVE deposit — returns a PaymentIntent client secret for Stripe's
-  // in-app PaymentSheet (Cash App app-to-app / native ACH bank connect), no
-  // browser. Server enforces the same Cash App earned-trust caps as /deposit.
-  depositIntent: (amountCents: number, method: 'cashapp' | 'applepay' | 'bank') =>
+  // in-app PaymentSheet (card / Google Pay, Cash App app-to-app, or native
+  // ACH bank connect), no browser. Server enforces the same Cash App
+  // earned-trust caps as /deposit. Android sends 'googlepay' for card +
+  // Google Pay (PaymentIntent payment_method_types ['card']).
+  depositIntent: (amountCents: number, method: 'cashapp' | 'applepay' | 'googlepay' | 'bank') =>
     request<{ clientSecret: string; publishableKey: string | null; purchaseId: string }>(
       '/api/wallet/deposit-intent',
       { method: 'POST', body: JSON.stringify({ amountCents, method }) },

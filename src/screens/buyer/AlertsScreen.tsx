@@ -62,6 +62,7 @@ export function AlertsScreen() {
   const [deletingId,  setDeletingId]  = useState<string | null>(null);
   const [baseAddress, setBaseAddress] = useState<string>('');
   const [alertSound,  setAlertSound]  = useState<'default' | 'emergency' | 'ping'>('default');
+  const [notifySms,   setNotifySms]   = useState(false);
 
   // "New Alert" mini-form state (category picker only)
   const [showForm,    setShowForm]    = useState(false);
@@ -85,6 +86,7 @@ export function AlertsScreen() {
       setPrefs(fetchedPrefs);
       setBaseAddress(fetchedProfile.base_address ?? '');
       setAlertSound(fetchedProfile.alert_sound ?? 'default');
+      setNotifySms(fetchedProfile.notify_sms ?? false);
     } catch (e: any) {
       // Report to Sentry so a caught load failure (e.g. a broken API call) is
       // visible in the feed instead of only showing a popup and disappearing.
@@ -196,6 +198,9 @@ export function AlertsScreen() {
 
       {/* ── Alert sound (choose how new-lead pushes sound) ───────────── */}
       <AlertSoundSection value={alertSound} onChange={setAlertSound} />
+
+      {/* ── Global SMS alerts (profile.notify_sms via GET/PATCH /api/profile) ── */}
+      <SmsAlertsSection value={notifySms} onChange={setNotifySms} onSaved={refreshProfile} />
 
       {/* ── Saved alerts ─────────────────────────────────────────────── */}
       <Text style={[styles.sectionLabel, { color: Colors.textSecondary }]}>Your Alerts</Text>
@@ -368,6 +373,61 @@ export function AlertsScreen() {
 // the same PATCH /api/profile the web Alert Settings page uses.
 // NOTE: all colors are applied inline from Colors.* (theme mutates Colors —
 // never bake colors into module-level StyleSheet objects).
+
+// ── Text message (SMS) alerts — global profile toggle ──────────────────────
+// Bound to GET/PATCH /api/profile field notify_sms (Bearer auth via profileApi).
+function SmsAlertsSection({ value, onChange, onSaved }: {
+  value: boolean;
+  onChange: (v: boolean) => void;
+  onSaved: () => Promise<void>;
+}) {
+  useTheme();
+  const [saving, setSaving] = useState(false);
+
+  async function toggle(next: boolean) {
+    const prev = value;
+    onChange(next);
+    setSaving(true);
+    try {
+      await profileApi.update({ notify_sms: next });
+      await onSaved();
+    } catch (e: any) {
+      onChange(prev);
+      Alert.alert('Could not save', e?.message ?? 'Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <View style={{
+      backgroundColor: Colors.panel, borderRadius: Radius.lg, padding: Spacing.md,
+      marginBottom: Spacing.md, borderWidth: 1, borderColor: Colors.border,
+    }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.sm }}>
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: Colors.foreground, fontSize: FontSize.md, fontWeight: '700' }}>
+            Text message (SMS) alerts
+          </Text>
+          <Text style={{ color: Colors.textSecondary, fontSize: FontSize.sm, marginTop: 2 }}>
+            Get a text when a matching lead goes live. Uses the phone number on your account.
+          </Text>
+        </View>
+        {saving
+          ? <ActivityIndicator size="small" color={Colors.accent} />
+          : (
+            <Switch
+              value={value}
+              onValueChange={toggle}
+              disabled={saving}
+              trackColor={{ false: Colors.panel3, true: Colors.orange }}
+              thumbColor={Colors.foreground}
+            />
+          )}
+      </View>
+    </View>
+  );
+}
 
 // ── Alert sound picker ──────────────────────────────────────────────────────
 function AlertSoundSection({ value, onChange }: {

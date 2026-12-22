@@ -52,7 +52,7 @@ export function AccountScreen() {
   const [cashAppAllowed,  setCashAppAllowed]  = useState(false);
   const [cashAppMaxCents, setCashAppMaxCents] = useState(0);
   const [owedCents,       setOwedCents]       = useState(0);
-  const [depositMethod,   setDepositMethod]   = useState<'cashapp' | 'applepay' | 'bank'>('bank');
+  const [depositMethod,   setDepositMethod]   = useState<'googlepay' | 'cashapp' | 'bank'>('googlepay');
   const [repaying,        setRepaying]        = useState(false);
 
   async function loadCashAppStatus() {
@@ -69,7 +69,7 @@ export function AccountScreen() {
       setCashAppMaxCents(Number(body.perDepositCapCents) || 0);
       setOwedCents(Number(body.owedCents) || 0);
       if (!body.allowed) setDepositMethod('bank');
-    } catch { /* non-fatal — bank stays the default */ }
+    } catch { /* non-fatal — Card / Google Pay stays the default until status loads */ }
   }
 
   // Keep the wallet balance current: refresh when this screen gains focus and
@@ -138,20 +138,23 @@ export function AccountScreen() {
     }
   }
 
-  // ── Add funds — NATIVE Stripe PaymentSheet (Cash App / ACH) ────────────────
+  // ── Add funds — NATIVE Stripe PaymentSheet (card / Google Pay, Cash App, ACH)
   // Fetches a PaymentIntent client secret from /api/wallet/deposit-intent and
   // presents Stripe's in-app sheet instead of opening a browser Checkout:
+  //   • Card / Google Pay → PaymentIntent payment_method_types ['card'];
+  //     PaymentSheet shows card entry and, when googlePay is set, Google Pay.
   //   • Cash App → app-to-app handoff to the Cash App app, back into ours.
   //   • Bank     → native us_bank_account bank-connect sheet (ACH).
-  // The Stripe webhook credits the wallet on payment_intent.succeeded (Cash App
-  // ~instant; ACH settles in 1–4 business days). Server enforces the Cash App
-  // earned-trust caps — the on-device check below is just instant feedback.
+  // The Stripe webhook credits the wallet on payment_intent.succeeded (card /
+  // Google Pay / Cash App ~instant; ACH settles in 1–4 business days). Server
+  // enforces the instant-funding earned-trust caps — the on-device check below
+  // is just instant feedback.
   async function handleAddCredits(amountCents: number) {
-    const method: 'cashapp' | 'applepay' | 'bank' = cashAppAllowed ? depositMethod : 'bank';
-    // Cash App + Apple Pay share the same instant-funding per-deposit cap.
-    if ((method === 'cashapp' || method === 'applepay') && cashAppMaxCents > 0 && amountCents > cashAppMaxCents) {
+    const method: 'googlepay' | 'cashapp' | 'bank' = cashAppAllowed ? depositMethod : 'bank';
+    // Card / Google Pay + Cash App share the same instant-funding per-deposit cap.
+    if ((method === 'cashapp' || method === 'googlepay') && cashAppMaxCents > 0 && amountCents > cashAppMaxCents) {
       Alert.alert(
-        method === 'applepay' ? 'Apple Pay Limit' : 'Cash App Limit',
+        method === 'googlepay' ? 'Card / Google Pay Limit' : 'Cash App Limit',
         `The most you can deposit instantly right now is $${(cashAppMaxCents / 100).toFixed(2)}. Use your bank for a larger amount.`,
       );
       return;
@@ -180,10 +183,14 @@ export function AccountScreen() {
         returnURL: `${scheme}://stripe-redirect`,
         // REQUIRED for ACH (us_bank_account) — funds settle after the sheet closes.
         allowsDelayedPaymentMethods: true,
-        // Apple Pay = a true native sheet (no web hop). Only enabled for the
-        // Apple Pay method; Cash App / ACH don't use a native wallet.
-        applePay: method === 'applepay' ? { merchantCountryCode: 'US' } : undefined,
-        googlePay: undefined,
+        // Android: Google Pay + card entry. stripe-react-native 0.50.3 expects
+        // GooglePayParams { merchantCountryCode, testEnv? }. Card collection
+        // comes from the PaymentIntent (method 'googlepay' → ['card']); this
+        // flag only adds the Google Pay wallet button on top of card entry.
+        applePay: undefined,
+        googlePay: method === 'googlepay'
+          ? { merchantCountryCode: 'US', testEnv: __DEV__ }
+          : undefined,
       });
       if (initErr) {
         Alert.alert('Payment error', initErr.message ?? 'Could not start the deposit.');
@@ -552,21 +559,22 @@ export function AccountScreen() {
           <Text style={[styles.creditsHint, { color: Colors.muted, marginTop: Spacing.xs }]}>
             Pick an amount — or type your own ($20–$20,000) — and deposit on a secure checkout page.
             {cashAppAllowed
-              ? ' Choose ⚡ Cash App, 🍎 Apple Pay (both instant) or 🏦 Bank (ACH, 1–4 business days).'
+              ? ' Choose 💳 Card / Google Pay or ⚡ Cash App (both instant) or 🏦 Bank (ACH).'
               : ' Deposits use your bank (ACH) and take 1–4 business days to clear.'}
             {' '}You can move any unused balance back to where it came from anytime.
           </Text>
 
-          {/* Explicit method choice — instant methods only when eligible. */}
+          {/* Explicit method choice — instant methods only when eligible.
+              Card / Google Pay is the primary option and sits first. */}
           {cashAppAllowed && (
             <View style={{ flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.sm }}>
-              {([['cashapp', '⚡ Cash App'], ['applepay', '🍎 Apple Pay'], ['bank', '🏦 Bank']] as const).map(([m, label]) => {
+              {([['googlepay', '💳 Card / Google Pay'], ['cashapp', '⚡ Cash App'], ['bank', '🏦 Bank']] as const).map(([m, label]) => {
                 const active = depositMethod === m;
                 return (
                   <TouchableOpacity
                     key={m}
                     style={{
-                      flex: 1, paddingVertical: 10, borderRadius: Radius.md, alignItems: 'center',
+                      flex: 1, paddingVertical: 10, paddingHorizontal: 4, borderRadius: Radius.md, alignItems: 'center',
                       borderWidth: 1,
                       borderColor: active ? Colors.accent : Colors.border2,
                       backgroundColor: active ? `${Colors.accent}22` : Colors.panel2,
@@ -574,7 +582,7 @@ export function AccountScreen() {
                     onPress={() => setDepositMethod(m)}
                     activeOpacity={0.75}
                   >
-                    <Text numberOfLines={1} style={{ color: active ? Colors.accent : Colors.muted, fontWeight: active ? '700' : '500', fontSize: FontSize.xs }}>
+                    <Text numberOfLines={2} style={{ color: active ? Colors.accent : Colors.muted, fontWeight: active ? '700' : '500', fontSize: FontSize.xs, textAlign: 'center' }}>
                       {label}
                     </Text>
                   </TouchableOpacity>
@@ -582,9 +590,20 @@ export function AccountScreen() {
               })}
             </View>
           )}
-          {cashAppAllowed && depositMethod === 'cashapp' && cashAppMaxCents > 0 && (
+          {cashAppAllowed && depositMethod === 'googlepay' && cashAppMaxCents > 0 && (
             <Text style={[styles.creditsHint, { color: Colors.muted, marginTop: Spacing.xs }]}>
-              Cash App available up to ${(cashAppMaxCents / 100).toFixed(2)} per deposit.
+              Card / Google Pay available up to ${(cashAppMaxCents / 100).toFixed(2)} per deposit. Enter a card in the payment sheet, or pay with Google Pay.
+            </Text>
+          )}
+          {cashAppAllowed && depositMethod === 'cashapp' && (
+            <Text style={[styles.creditsHint, { color: Colors.muted, marginTop: Spacing.xs }]}>
+              Approve in Cash App within 1 hour.
+              {cashAppMaxCents > 0 ? ` Cash App available up to $${(cashAppMaxCents / 100).toFixed(2)} per deposit.` : ''}
+            </Text>
+          )}
+          {(!cashAppAllowed || depositMethod === 'bank') && (
+            <Text style={[styles.creditsHint, { color: Colors.muted, marginTop: Spacing.xs }]}>
+              Takes 1–4 business days.
             </Text>
           )}
 
