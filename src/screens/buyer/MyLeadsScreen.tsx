@@ -11,6 +11,7 @@ import { CreditPill } from '@/components/CreditPill';
 import { Colors, FontSize, Spacing, Radius, Shadow } from '@/theme';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useAuth } from '@/contexts/AuthContext';
+import { BuyNavPills } from '@/components/BuyNavPills';
 function formatPrice(cents: number) { return `$${(cents / 100).toFixed(2)}`; }
 
 
@@ -52,7 +53,13 @@ function PurchasedCard({ lead }: { lead: PurchasedLead }) {
   );
 }
 
-export function MyLeadsScreen() {
+export function MyLeadsScreen({
+  buyTab,
+  onBuyTab,
+}: {
+  buyTab?: 'feed' | 'mine';
+  onBuyTab?: (tab: 'feed' | 'mine') => void;
+} = {}) {
   useTheme(); // re-render on theme change
   const { refreshProfile } = useAuth();
   const route = useRoute<any>();
@@ -189,6 +196,7 @@ export function MyLeadsScreen() {
       rightElement={<CreditPill />}
       scrollable={false}
     >
+      {buyTab && onBuyTab ? <BuyNavPills tab={buyTab} onTab={onBuyTab} /> : null}
       {error && (
         <View style={styles.errorBanner}>
           <Text style={styles.errorText}>{error}</Text>

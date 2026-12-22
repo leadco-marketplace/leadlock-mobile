@@ -70,7 +70,7 @@ export function AnnouncementsScreen() {
   }
 
   return (
-    <ScreenShell title="Announcements" subtitle="Updates & offers from Nabbit" onRefresh={load} refreshing={loading}>
+    <ScreenShell title="Announcements" subtitle="Updates & offers from Nabbit" onRefresh={load} refreshing={loading} hideBack>
       <TouchableOpacity onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate('MainTabs', { screen: 'Account' }))} style={styles.backBtn}>
         <Text style={styles.backText}>‹  Back</Text>
       </TouchableOpacity>

@@ -282,8 +282,6 @@ export function AreaPickerScreen({ route, navigation }: any) {
         area_ids:     selAreaIds,
         state_codes:  selStateCodes,
         radius_miles: selAreaIds.length > 0 ? radius : DEFAULT_RADIUS,
-        notify_email: notifyEmail,
-        notify_push:  notifyPush,
       };
       if (prefId) {
         await preferencesApi.update(prefId, payload);
@@ -302,7 +300,7 @@ export function AreaPickerScreen({ route, navigation }: any) {
 
   // ── Render ───────────────────────────────────────────────────────────────
   return (
-    <ScreenShell scrollable>
+    <ScreenShell scrollable hideBack>
       {/* ── Back button ─────────────────────────────────────────────────── */}
       <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backRow} activeOpacity={0.7}>
         <Text style={styles.backArrow}>←</Text>
@@ -651,29 +649,6 @@ export function AreaPickerScreen({ route, navigation }: any) {
           )}
         </View>
       )}
-
-      {/* ── Notification toggles ─────────────────────────────────────────── */}
-      <View style={[styles.notifSection, { shadowColor: Colors.glowColor }]}>
-        <Text style={styles.sectionLabel}>Notifications</Text>
-        <View style={styles.toggleRow}>
-          <Text style={styles.toggleLabel}>📧  Email alerts</Text>
-          <Switch
-            value={notifyEmail}
-            onValueChange={setNotifyEmail}
-            trackColor={{ false: Colors.panel2, true: Colors.orange }}
-            thumbColor={Colors.foreground}
-          />
-        </View>
-        <View style={styles.toggleRow}>
-          <Text style={styles.toggleLabel}>📱  Push notifications</Text>
-          <Switch
-            value={notifyPush}
-            onValueChange={setNotifyPush}
-            trackColor={{ false: Colors.panel2, true: Colors.orange }}
-            thumbColor={Colors.foreground}
-          />
-        </View>
-      </View>
 
       {/* ── Save ─────────────────────────────────────────────────────────── */}
       <View style={styles.saveRow}>

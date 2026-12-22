@@ -1109,7 +1109,7 @@ export function LeadDetailScreen() {
   }
 
   return (
-    <ScreenShell scrollable={false}>
+    <ScreenShell scrollable={false} hideBack>
       {/* ── Back button ─────────────────────────────────── */}
       <TouchableOpacity onPress={handleBack} style={styles.backRow} activeOpacity={0.7}>
         <Text style={styles.backArrow}>←</Text>

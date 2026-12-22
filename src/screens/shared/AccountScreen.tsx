@@ -581,55 +581,27 @@ export function AccountScreen() {
         <Text style={[styles.linkArrow, { color: Colors.muted }]}>›</Text>
       </TouchableOpacity>
 
-      {/* ── Notifications ──────────────────────────────────────── */}
-      <View style={[styles.card, { backgroundColor: Colors.panel, borderColor: Colors.borderOrange, shadowColor: Colors.glowColor }]}>
-        <Text style={[styles.sectionTitle, { color: Colors.foreground }]}>Notifications</Text>
-        {([
-          ['notify_email', '✉️  Email alerts'],
-          ['notify_sms',   '📱  SMS alerts'],
-          ['notify_push',  '🔔  Push notifications'],
-        ] as const).map(([key, label]) => (
-          <View key={key} style={styles.toggleRow}>
-            <Text style={[styles.toggleLabel, { color: Colors.text }]}>{label}</Text>
-            <Switch
-              value={profile[key] ?? false}
-              onValueChange={(v) => toggleNotif(key, v)}
-              disabled={saving}
-              trackColor={{ false: Colors.panel3, true: Colors.orange }}
-              thumbColor={Colors.foreground}
-            />
-          </View>
-        ))}
-      </View>
-
-      {/* ── Switch side (dual accounts) ─────────────────────────── */}
-      {!isGuest && dual && (effectiveRole === 'buyer' || effectiveRole === 'provider') && (() => {
-        const target = effectiveRole === 'buyer' ? 'provider' : 'buyer';
-        const currentLabel = effectiveRole === 'buyer' ? 'Buyer' : 'Seller';
-        const targetLabel  = target === 'provider' ? 'Seller' : 'Buyer';
-        return (
-          <View style={[styles.card, { backgroundColor: Colors.panel, borderColor: Colors.borderOrange, shadowColor: Colors.glowColor }]}>
-            <Text style={[styles.sectionTitle, { color: Colors.foreground }]}>🔁  Switch Account</Text>
-            <Text style={{ fontSize: FontSize.sm, color: Colors.textSecondary, lineHeight: 19, marginBottom: Spacing.md }}>
-              You&apos;re in your {currentLabel} account. Switch to your {targetLabel} account instantly — balances and data stay completely separate.
-            </Text>
-            <Button
-              label={switching ? 'Switching…' : `Switch to ${targetLabel} Account`}
-              onPress={handleSwitchSide}
-              loading={switching}
-              fullWidth
-            />
-          </View>
-        );
-      })()}
+      <TouchableOpacity
+        style={[styles.linkCard, { backgroundColor: Colors.panel, borderColor: Colors.borderOrange, shadowColor: Colors.glowColor }]}
+        onPress={() => navigation.navigate('AlertSettings')}
+        activeOpacity={0.75}
+        accessibilityRole="button"
+        accessibilityLabel="Notification settings"
+      >
+        <View>
+          <Text style={[styles.linkCardTitle, { color: Colors.foreground }]}>Notifications</Text>
+          <Text style={[styles.linkCardSub, { color: Colors.muted }]}>Email, SMS, and push — managed on Lead Alerts</Text>
+        </View>
+        <Text style={[styles.linkArrow, { color: Colors.muted }]}>›</Text>
+      </TouchableOpacity>
 
       {/* ── Add the other side (single-role accounts only) ──────── */}
       {!isGuest && profile && (profile.can_buy ? !profile.can_sell : profile.can_sell) && (() => {
         const missing: 'buyer' | 'provider' = profile.can_buy ? 'provider' : 'buyer';
         const title = missing === 'provider' ? '🧰  Sell leads too' : '🎯  Buy leads too';
         const desc  = missing === 'provider'
-          ? 'Add a seller side to submit and sell leads — kept completely separate from your buyer account.'
-          : 'Add a buyer side to browse and buy leads — kept completely separate from your seller account.';
+          ? 'Add selling to this same account. Use the Sell tab — there is no separate seller login.'
+          : 'Add buying to this same account. Use the Buy tab — there is no separate buyer login.';
         return (
           <View style={[styles.card, { backgroundColor: Colors.panel, borderColor: Colors.borderOrange, shadowColor: Colors.glowColor }]}>
             <Text style={[styles.sectionTitle, { color: Colors.foreground }]}>{title}</Text>
@@ -637,7 +609,7 @@ export function AccountScreen() {
             {sideAdded ? (
               <View style={{ borderWidth: 1, borderColor: 'rgba(52,211,153,0.35)', backgroundColor: 'rgba(52,211,153,0.12)', borderRadius: Radius.md, padding: Spacing.md }}>
                 <Text style={{ fontSize: FontSize.sm, color: '#34d399', lineHeight: 19 }}>
-                  ✓ Your {missing === 'provider' ? 'seller' : 'buyer'} side is ready. Sign out and sign back in, then pick it at the account screen to finish setting it up.
+                  ✓ {missing === 'provider' ? 'Selling' : 'Buying'} is enabled on this account. Open the {missing === 'provider' ? 'Sell' : 'Buy'} tab to finish setup.
                 </Text>
               </View>
             ) : (

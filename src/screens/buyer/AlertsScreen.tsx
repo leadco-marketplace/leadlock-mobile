@@ -63,6 +63,8 @@ export function AlertsScreen() {
   const [baseAddress, setBaseAddress] = useState<string>('');
   const [alertSound,  setAlertSound]  = useState<'default' | 'emergency' | 'ping'>('default');
   const [notifySms,   setNotifySms]   = useState(false);
+  const [notifyEmail, setNotifyEmail] = useState(true);
+  const [notifyPush,  setNotifyPush]  = useState(true);
 
   // "New Alert" mini-form state (category picker only)
   const [showForm,    setShowForm]    = useState(false);
@@ -87,6 +89,10 @@ export function AlertsScreen() {
       setBaseAddress(fetchedProfile.base_address ?? '');
       setAlertSound(fetchedProfile.alert_sound ?? 'default');
       setNotifySms(fetchedProfile.notify_sms ?? false);
+      setNotifyEmail(fetchedProfile.notify_email ?? true);
+      setNotifyPush(fetchedProfile.notify_push ?? true);
+      setNotifyEmail(fetchedProfile.notify_email ?? true);
+      setNotifyPush(fetchedProfile.notify_push ?? true);
     } catch (e: any) {
       // Report to Sentry so a caught load failure (e.g. a broken API call) is
       // visible in the feed instead of only showing a popup and disappearing.
@@ -199,8 +205,15 @@ export function AlertsScreen() {
       {/* ── Alert sound (choose how new-lead pushes sound) ───────────── */}
       <AlertSoundSection value={alertSound} onChange={setAlertSound} />
 
-      {/* ── Global SMS alerts (profile.notify_sms via GET/PATCH /api/profile) ── */}
-      <SmsAlertsSection value={notifySms} onChange={setNotifySms} onSaved={refreshProfile} />
+      <NotificationsSection
+        email={notifyEmail}
+        sms={notifySms}
+        push={notifyPush}
+        onEmail={setNotifyEmail}
+        onSms={setNotifySms}
+        onPush={setNotifyPush}
+        onSaved={refreshProfile}
+      />
 
       {/* ── Saved alerts ─────────────────────────────────────────────── */}
       <Text style={[styles.sectionLabel, { color: Colors.textSecondary }]}>Your Alerts</Text>
@@ -273,25 +286,12 @@ export function AlertsScreen() {
                 </View>
               )}
 
-              {/* Notification badges */}
-              <View style={styles.notifRow}>
-                {pref.notify_email
-                  ? <View style={styles.notifOn}><Text style={styles.notifOnText}>📧 Email on</Text></View>
-                  : <View style={[styles.notifOff, { backgroundColor: Colors.panel2 }]}><Text style={[styles.notifOffText, { color: Colors.muted }]}>📧 Email off</Text></View>
-                }
-                {pref.notify_push
-                  ? <View style={styles.notifOn}><Text style={styles.notifOnText}>📱 Push on</Text></View>
-                  : <View style={[styles.notifOff, { backgroundColor: Colors.panel2 }]}><Text style={[styles.notifOffText, { color: Colors.muted }]}>📱 Push off</Text></View>
-                }
-              </View>
-
-              {/* Edit button → navigates to AreaPickerScreen */}
               <TouchableOpacity
                 style={[styles.editBtn, { borderColor: Colors.accent }]}
                 onPress={() => openEditAreas(pref)}
                 activeOpacity={0.75}
               >
-                <Text style={[styles.editBtnText, { color: Colors.accent }]}>✏️  Edit Areas & Notifications</Text>
+                <Text style={[styles.editBtnText, { color: Colors.accent }]}>✏️  Edit Areas</Text>
               </TouchableOpacity>
             </View>
           );
@@ -374,57 +374,64 @@ export function AlertsScreen() {
 // NOTE: all colors are applied inline from Colors.* (theme mutates Colors —
 // never bake colors into module-level StyleSheet objects).
 
-// ── Text message (SMS) alerts — global profile toggle ──────────────────────
-// Bound to GET/PATCH /api/profile field notify_sms (Bearer auth via profileApi).
-function SmsAlertsSection({ value, onChange, onSaved }: {
-  value: boolean;
-  onChange: (v: boolean) => void;
+// Global notification master switches. PATCH /api/profile persists
+// notify_email, notify_sms, and notify_push. Per-alert DB values are left alone.
+function NotificationsSection({
+  email, sms, push, onEmail, onSms, onPush, onSaved,
+}: {
+  email: boolean; sms: boolean; push: boolean;
+  onEmail: (v: boolean) => void; onSms: (v: boolean) => void; onPush: (v: boolean) => void;
   onSaved: () => Promise<void>;
 }) {
   useTheme();
   const [saving, setSaving] = useState(false);
 
-  async function toggle(next: boolean) {
-    const prev = value;
-    onChange(next);
+  async function toggle(key: 'notify_email' | 'notify_sms' | 'notify_push', next: boolean, set: (v: boolean) => void, prev: boolean) {
+    set(next);
     setSaving(true);
     try {
-      await profileApi.update({ notify_sms: next });
+      await profileApi.update({ [key]: next });
       await onSaved();
     } catch (e: any) {
-      onChange(prev);
+      set(prev);
       Alert.alert('Could not save', e?.message ?? 'Please try again.');
     } finally {
       setSaving(false);
     }
   }
 
+  const rows: { key: 'notify_email' | 'notify_sms' | 'notify_push'; label: string; hint: string; value: boolean; set: (v: boolean) => void }[] = [
+    { key: 'notify_email', label: 'Email alerts', hint: 'Email when a matching lead goes live.', value: email, set: onEmail },
+    { key: 'notify_sms', label: 'SMS alerts', hint: 'Text the phone number on your account.', value: sms, set: onSms },
+    { key: 'notify_push', label: 'Push notifications', hint: 'Alert this phone when a matching lead goes live.', value: push, set: onPush },
+  ];
+
   return (
     <View style={{
       backgroundColor: Colors.panel, borderRadius: Radius.lg, padding: Spacing.md,
-      marginBottom: Spacing.md, borderWidth: 1, borderColor: Colors.border,
+      marginBottom: Spacing.md, borderWidth: 1, borderColor: Colors.borderOrange, gap: Spacing.sm,
+      shadowColor: Colors.glowColor, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.45, shadowRadius: 14, elevation: 8,
     }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.sm }}>
-        <View style={{ flex: 1 }}>
-          <Text style={{ color: Colors.foreground, fontSize: FontSize.md, fontWeight: '700' }}>
-            Text message (SMS) alerts
-          </Text>
-          <Text style={{ color: Colors.textSecondary, fontSize: FontSize.sm, marginTop: 2 }}>
-            Get a text when a matching lead goes live. Uses the phone number on your account.
-          </Text>
+      <Text style={{ color: Colors.foreground, fontSize: FontSize.md, fontWeight: '800' }}>Notifications</Text>
+      <Text style={{ color: Colors.textSecondary, fontSize: FontSize.sm }}>
+        These switches control every alert. Per-alert channel values stay saved and are not changed here.
+      </Text>
+      {rows.map((row) => (
+        <View key={row.key} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.sm }}>
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: Colors.foreground, fontSize: FontSize.sm, fontWeight: '700' }}>{row.label}</Text>
+            <Text style={{ color: Colors.textSecondary, fontSize: FontSize.xs, marginTop: 2 }}>{row.hint}</Text>
+          </View>
+          <Switch
+            value={row.value}
+            onValueChange={(next) => toggle(row.key, next, row.set, row.value)}
+            disabled={saving}
+            trackColor={{ false: Colors.panel3, true: Colors.orange }}
+            thumbColor={Colors.foreground}
+            accessibilityLabel={row.label}
+          />
         </View>
-        {saving
-          ? <ActivityIndicator size="small" color={Colors.accent} />
-          : (
-            <Switch
-              value={value}
-              onValueChange={toggle}
-              disabled={saving}
-              trackColor={{ false: Colors.panel3, true: Colors.orange }}
-              thumbColor={Colors.foreground}
-            />
-          )}
-      </View>
+      ))}
     </View>
   );
 }

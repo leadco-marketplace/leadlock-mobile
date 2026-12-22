@@ -87,7 +87,7 @@ function MainTabs() {
 export function MainNavigator() {
   const { mode } = useTheme();
   return (
-    <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: paletteFor(mode).bg } }}>
+    <Stack.Navigator screenOptions={{ headerShown: false, gestureEnabled: true, contentStyle: { backgroundColor: paletteFor(mode).bg } }}>
       <Stack.Screen name="MainTabs" component={MainTabs} />
       <Stack.Screen name="LeadDetail" component={LeadDetailScreen} />
       <Stack.Screen name="AreaPicker" component={AreaPickerScreen} />

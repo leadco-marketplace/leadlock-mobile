@@ -33,7 +33,7 @@ export function EmptyState({
 }
 
 const styles = StyleSheet.create({
-  wrap: { alignItems: 'center', paddingVertical: Spacing.xl, paddingHorizontal: Spacing.md, gap: Spacing.sm },
+  wrap: { alignItems: 'center', paddingVertical: Spacing.md, paddingHorizontal: Spacing.md, gap: Spacing.sm },
   emoji: { fontSize: 40 },
   title: { fontSize: FontSize.md, fontWeight: '700', textAlign: 'center' },
   body: { fontSize: FontSize.sm, textAlign: 'center', lineHeight: 20 },

@@ -1,8 +1,20 @@
 import React from 'react';
-import { View, Text, StyleSheet, ScrollView, RefreshControl, ViewStyle, Dimensions, Platform, KeyboardAvoidingView } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, RefreshControl, ViewStyle, Dimensions, Platform, KeyboardAvoidingView, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { NavigationContext } from '@react-navigation/native';
 import { Colors, FontSize, Spacing } from '@/theme';
 import { useTheme } from '@/contexts/ThemeContext';
+
+/** True only when a stack screen is pushed. Tab roots must not show Back. */
+function stackCanGoBack(navigation: { getState?: () => { type?: string }; canGoBack?: () => boolean; getParent?: () => any } | undefined): boolean {
+  let current: any = navigation;
+  while (current) {
+    const type = current.getState?.()?.type;
+    if (type === 'stack') return !!current.canGoBack?.();
+    current = current.getParent?.();
+  }
+  return false;
+}
 
 const { width: SW, height: SH } = Dimensions.get('screen');
 const FONT_BLACK = Platform.OS === 'ios' ? 'AvenirNextCondensed-Heavy' : 'sans-serif-condensed';
@@ -113,6 +125,8 @@ interface ScreenShellProps {
   refreshing?: boolean;
   contentStyle?: ViewStyle;
   rightElement?: React.ReactNode;
+  /** Hide the automatic ← Back row on screens that already render their own. */
+  hideBack?: boolean;
 }
 
 export function ScreenShell({
@@ -125,11 +139,26 @@ export function ScreenShell({
   refreshing = false,
   contentStyle,
   rightElement,
+  hideBack = false,
 }: ScreenShellProps) {
   useTheme();
+  const navigation = React.useContext(NavigationContext);
+  const showBack = !hideBack && stackCanGoBack(navigation);
 
   const content = (
     <View style={[styles.content, contentStyle]}>
+      {showBack && (
+        <TouchableOpacity
+          onPress={() => navigation?.goBack()}
+          style={styles.backRow}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="Back"
+        >
+          <Text style={[styles.backArrow, { color: Colors.orange }]}>←</Text>
+          <Text style={[styles.backLabel, { color: Colors.orange }]}>Back</Text>
+        </TouchableOpacity>
+      )}
       {(title || subtitle || subtitleNode || rightElement) && (
         <View>
           {/*
@@ -227,4 +256,13 @@ const styles = StyleSheet.create({
     marginTop: 6,
     // color applied inline
   },
+  backRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    alignSelf: 'flex-start',
+    paddingVertical: 2,
+  },
+  backArrow: { fontSize: 18, fontWeight: '700' },
+  backLabel: { fontSize: FontSize.sm, fontWeight: '700' },
 });

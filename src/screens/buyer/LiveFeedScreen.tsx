@@ -16,6 +16,7 @@ import { ensureStripe, walletPaySheetOptions } from '@/lib/stripePay';
 import { useStripe } from '@stripe/stripe-react-native';
 import * as Haptics from 'expo-haptics';
 import { SkeletonList } from '@/components/Skeleton';
+import { BuyNavPills } from '@/components/BuyNavPills';
 import { LeadCard }      from '@/components/LeadCard';
 import { UnlockModal }   from '@/components/UnlockModal';
 import { ScreenShell }   from '@/components/ScreenShell';
@@ -43,7 +44,13 @@ function matchesPreferences(lead: Lead, prefs: Preference[]): boolean {
   });
 }
 
-export function LiveFeedScreen() {
+export function LiveFeedScreen({
+  buyTab,
+  onBuyTab,
+}: {
+  buyTab?: 'feed' | 'mine';
+  onBuyTab?: (tab: 'feed' | 'mine') => void;
+} = {}) {
   const { profile, refreshProfile, isGuest, signOut, exitGuestToSignup } = useAuth();
   const { initPaymentSheet, presentPaymentSheet } = useStripe();
   const navigation  = useNavigation<any>();
@@ -538,6 +545,8 @@ export function LiveFeedScreen() {
           </View>
         </View>
       )}
+
+      {buyTab && onBuyTab ? <BuyNavPills tab={buyTab} onTab={onBuyTab} /> : null}
 
       {/* ── My Matches / All Leads toggle ─────────────────────────── */}
       {!isGuest && hasPreferences && (
