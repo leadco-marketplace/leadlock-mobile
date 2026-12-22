@@ -12,7 +12,7 @@ import { Colors, Spacing, Radius, FontSize } from '@/theme';
  * a Sign Up CTA instead of the real screen.
  */
 
-type TabKey = 'myleads' | 'alerts' | 'account';
+type TabKey = 'myleads' | 'alerts' | 'account' | 'wallet' | 'inbox' | 'sell';
 
 const CONTENT: Record<TabKey, {
   emoji: string; title: string; headline: string; desc: string; bullets: string[];
@@ -48,6 +48,39 @@ const CONTENT: Record<TabKey, {
       'Credits wallet — deposit once, unlock leads instantly',
       'Verified phone for call-connect',
       'Notification and profile settings',
+    ],
+  },
+  wallet: {
+    emoji:    '💳',
+    title:    'Wallet',
+    headline: 'Fund once, unlock in one tap',
+    desc:     'Keep a balance so every lead is ready when it drops:',
+    bullets:  [
+      'Deposit with Apple Pay, Google Pay, card, or bank',
+      'See bonus offers and wallet history',
+      'Refund unused balance back to the original method',
+    ],
+  },
+  inbox: {
+    emoji:    '🔔',
+    title:    'Inbox',
+    headline: 'Never miss a matching lead',
+    desc:     'Alerts and announcements land here:',
+    bullets:  [
+      'Push, email, and SMS lead alerts',
+      'Announcements and bonus offers',
+      'Buyer messages after a sale',
+    ],
+  },
+  sell: {
+    emoji:    '💼',
+    title:    'Sell',
+    headline: 'Sell your leads',
+    desc:     'Turn extra jobs into income:',
+    bullets:  [
+      'Submit a lead from the form or chat',
+      'Text leads in with Text-to-Submit',
+      'Track sales and withdraw earnings',
     ],
   },
 };

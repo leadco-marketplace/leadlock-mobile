@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import {
   View, Text, StyleSheet, ActivityIndicator,
-  TouchableOpacity, ScrollView, Modal, Pressable,
+  TouchableOpacity, ScrollView, Modal, Pressable, TextInput,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { leadsApi, rateApi, reportsApi, PurchasedLead, RatingThumb, CallLogEntry, ReportReason, THUMBS_UP_REASONS, THUMBS_DOWN_REASONS } from '@/lib/api';
+import { buyerApi } from '@/api/buyer';
 import { ReachChat } from '@/components/ReachChat';
 import { friendlyError } from '@/lib/friendlyError';
 import { ScreenShell } from '@/components/ScreenShell';
@@ -560,6 +561,91 @@ function ReportPanel({ leadId, purchaseId }: { leadId: string; purchaseId: strin
   );
 }
 
+function DisputePanel({ leadId, purchaseId }: { leadId: string; purchaseId: string }) {
+  useTheme();
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+
+  async function submit() {
+    setBusy(true);
+    try {
+      await buyerApi.dispute({ leadId, purchaseId, reasonCode: 'quality', note });
+      setDone(true);
+    } catch (e: any) {
+      Alert.alert('Could not open dispute', e?.message ?? 'Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <View style={[reportStyles.box, { backgroundColor: Colors.panel, shadowColor: Colors.glowColor }]}>
+      <TouchableOpacity onPress={() => setOpen(!open)} accessibilityRole="button" accessibilityLabel="Dispute this lead">
+        <Text style={[reportStyles.title, { color: Colors.foreground }]}>Dispute this lead</Text>
+      </TouchableOpacity>
+      {done ? (
+        <Text style={{ color: Colors.good }}>Dispute submitted. We will review the call and lead details.</Text>
+      ) : open ? (
+        <>
+          <TextInput
+            value={note}
+            onChangeText={setNote}
+            placeholder="What went wrong?"
+            placeholderTextColor={Colors.placeholder}
+            style={{ borderWidth: 1, borderColor: Colors.border2, borderRadius: Radius.md, padding: Spacing.sm, color: Colors.foreground, marginTop: Spacing.sm }}
+          />
+          <TouchableOpacity onPress={submit} disabled={busy} style={[reportStyles.submitBtn, { marginTop: Spacing.sm }]}>
+            <Text style={reportStyles.submitBtnText}>{busy ? 'Submitting…' : 'Submit dispute'}</Text>
+          </TouchableOpacity>
+        </>
+      ) : (
+        <Text style={{ color: Colors.muted, fontSize: FontSize.xs, marginTop: 4 }}>Use this if the customer was unreachable or the lead was not as described.</Text>
+      )}
+    </View>
+  );
+}
+
+function ReleaseNoAnswerPanel({ leadId }: { leadId: string }) {
+  useTheme();
+  const [status, setStatus] = useState<{ enabled: boolean; eligible?: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    buyerApi.releaseNoAnswerStatus(leadId).then(setStatus).catch(() => setStatus(null));
+  }, [leadId]);
+
+  if (!status?.enabled || !status.eligible) return null;
+
+  return (
+    <View style={[reportStyles.box, { backgroundColor: Colors.panel, shadowColor: Colors.glowColor }]}>
+      <Text style={[reportStyles.title, { color: Colors.foreground }]}>Customer never answered</Text>
+      <Text style={{ color: Colors.muted, fontSize: FontSize.xs, marginTop: 4 }}>
+        After repeated unanswered calls, you can release this lead back to the seller.
+      </Text>
+      <TouchableOpacity
+        disabled={busy}
+        onPress={async () => {
+          setBusy(true);
+          try {
+            await buyerApi.releaseNoAnswer(leadId);
+            Alert.alert('Lead released', 'The seller has a short window to fix the contact. If they cannot, the sale is reversed.');
+            setStatus({ enabled: true, eligible: false });
+          } catch (e: any) {
+            Alert.alert('Could not release lead', e?.message ?? 'Please try again.');
+          } finally {
+            setBusy(false);
+          }
+        }}
+        style={[reportStyles.submitBtn, { marginTop: Spacing.sm }]}
+      >
+        <Text style={reportStyles.submitBtnText}>{busy ? 'Releasing…' : 'Release unreachable lead'}</Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
 const reportStyles = StyleSheet.create({
   box: {
     backgroundColor: Colors.panel,
@@ -954,9 +1040,8 @@ export function LeadDetailScreen() {
       // We schedule this after the current action completes so navigation
       // state is consistent.
       setTimeout(() => {
-        navigation.navigate('BuyerTabs' as never, {
-          screen: 'MyLeads',
-          params: { awaitPurchaseId: purchaseId },
+        navigation.navigate('MainTabs' as never, {
+          screen: 'Buy',
         } as never);
       }, 50);
     });
@@ -989,7 +1074,7 @@ export function LeadDetailScreen() {
           </TouchableOpacity>
           <TouchableOpacity
             onPress={() => isNotFound
-              ? navigation.navigate('LiveFeed' as never)
+              ? navigation.navigate('MainTabs' as never, { screen: 'Buy' } as never)
               : navigation.goBack()
             }
             style={styles.backBtn}
@@ -1017,10 +1102,7 @@ export function LeadDetailScreen() {
   // that retries every 500 ms until the specific purchase row is visible.
   function handleBack() {
     if (purchaseId) {
-      navigation.navigate('BuyerTabs', {
-        screen: 'MyLeads',
-        params: { awaitPurchaseId: purchaseId },
-      });
+      navigation.navigate('MainTabs', { screen: 'Buy' });
     } else {
       navigation.goBack();
     }
@@ -1298,6 +1380,11 @@ export function LeadDetailScreen() {
 
         {/* ── Report this lead ─────────────────────────── */}
         <ReportPanel leadId={lead.id} purchaseId={lead.purchase_id} />
+
+        {lead.trust_status !== 'verified' && (
+          <DisputePanel leadId={lead.id} purchaseId={lead.purchase_id} />
+        )}
+        <ReleaseNoAnswerPanel leadId={lead.id} />
       </ScrollView>
 
       {/* ── Final-sale pop-up (fresh purchase only) ──────── */}

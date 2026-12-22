@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity,
-  Alert, Switch, Linking, ScrollView, TextInput, Keyboard,
+  Alert, Switch, ScrollView, TextInput, Keyboard,
   ActivityIndicator, AppState, Platform,
 } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
@@ -34,12 +34,10 @@ export function AccountScreen() {
   // no-op'd → "Help & Support doesn't open on the buyer side". effectiveRole always
   // matches whichever navigator is actually mounted.
   function openAnnouncements() {
-    if (effectiveRole === 'provider') navigation.navigate('SubmissionsTab', { screen: 'Announcements' });
-    else navigation.navigate('Announcements');
+    navigation.navigate('Announcements');
   }
   function openHelpSupport() {
-    if (effectiveRole === 'provider') navigation.navigate('SubmissionsTab', { screen: 'HelpSupport' });
-    else navigation.navigate('HelpSupport');
+    navigation.navigate('HelpSupport');
   }
   const [saving,        setSaving]        = useState(false);
   const [deleting,      setDeleting]      = useState(false);
@@ -231,20 +229,7 @@ export function AccountScreen() {
       const { data: { session } } = await supabase.auth.getSession();
       const token = session?.access_token;
       if (!token) { Alert.alert('Error', 'Please sign in again.'); return; }
-      const res = await fetch(`${WEB_APP}/api/wallet/repay-chargeback`, {
-        method:  'POST',
-        headers: {
-          'Content-Type':  'application/json',
-          'Authorization': `Bearer ${token}`,
-        },
-        body: JSON.stringify({ mobile: true }),
-      });
-      const body = await res.json();
-      if (res.ok && body.checkoutUrl) {
-        await Linking.openURL(body.checkoutUrl);
-      } else {
-        Alert.alert('Error', body.detail ?? body.error ?? 'Could not start repayment. Please try again.');
-      }
+      navigation.navigate('Wallet');
     } catch (e: any) {
       Alert.alert('Error', e.message ?? 'Network error. Please try again.');
     } finally {
@@ -347,26 +332,7 @@ export function AccountScreen() {
   // token, then open /auth/continue which sets the web session and lands on
   // /add-funds. Falls back to the plain page (web login) if anything fails.
   async function openAddFunds() {
-    // Deep-link this app (live "leadco://…" or test "leadcotest://…") so checkout
-    // can bounce the user back into THIS app after payment.
-    const scheme = (Constants.expoConfig?.scheme as string) || 'leadco';
-    const nextPath = `/add-funds?return=${encodeURIComponent(`${scheme}://account`)}`;
-    const fallback = () => Linking.openURL(`${WEB_APP}${nextPath}`);
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const token = session?.access_token;
-      const res = await fetch(`${WEB_APP}/api/auth/mobile-handoff`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      });
-      const d = await res.json().catch(() => ({}));
-      if (res.ok && d?.token_hash) {
-        const url = `${WEB_APP}/auth/continue?token_hash=${encodeURIComponent(d.token_hash)}&next=${encodeURIComponent(nextPath)}`;
-        await Linking.openURL(url);
-        return;
-      }
-    } catch { /* fall through */ }
-    await fallback();
+    navigation.navigate('Wallet');
   }
 
   if (!profile) {
@@ -528,168 +494,33 @@ export function AccountScreen() {
         )}
       </View>
 
-      {/* ── Add credits (buyers only) ─────────────────────────── */}
-      {/* iOS: in-app funding is hidden to comply with App Store Guideline 3.1.1
-          (no non-Apple purchase of credits in-app). iOS buyers top up their
-          wallet on the website; the app only spends existing balance. Android
-          + web keep the in-app Add Funds flow. */}
-      {isBuyer && Platform.OS !== 'ios' && (
-        <View style={[styles.creditCard, { backgroundColor: Colors.panel, borderColor: Colors.borderOrange, shadowColor: Colors.glowColor }]}>
-          <Text style={[styles.sectionTitle, { color: Colors.foreground }]}>💰  Add Funds</Text>
-
-          {/* Repay banner — a reversed Cash App deposit is outstanding */}
-          {owedCents > 0 && (
-            <View style={{ marginTop: Spacing.sm, padding: Spacing.sm, borderRadius: Radius.md, borderWidth: 1, borderColor: '#f59e0b66', backgroundColor: '#f59e0b1a' }}>
-              <Text style={{ color: '#fbbf24', fontSize: FontSize.sm, lineHeight: 20 }}>
-                A recent Cash App deposit was reversed. Repay ${(owedCents / 100).toFixed(2)} to keep your account in good standing.
-              </Text>
-              <TouchableOpacity
-                style={{ marginTop: Spacing.sm, alignSelf: 'flex-start', paddingVertical: 8, paddingHorizontal: 16, borderRadius: Radius.md, backgroundColor: '#f59e0b' }}
-                onPress={handleRepayChargeback}
-                disabled={repaying}
-                activeOpacity={0.75}
-              >
-                <Text style={{ color: '#111827', fontWeight: '700', fontSize: FontSize.sm }}>
-                  {repaying ? 'Opening…' : `Pay it back ($${(owedCents / 100).toFixed(2)})`}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          )}
-
-          <Text style={[styles.creditsHint, { color: Colors.muted, marginTop: Spacing.xs }]}>
-            Pick an amount — or type your own ($20–$20,000) — and deposit on a secure checkout page.
-            {cashAppAllowed
-              ? ' Choose 💳 Card / Google Pay or ⚡ Cash App (both instant) or 🏦 Bank (ACH).'
-              : ' Deposits use your bank (ACH) and take 1–4 business days to clear.'}
-            {' '}You can move any unused balance back to where it came from anytime.
-          </Text>
-
-          {/* Explicit method choice — instant methods only when eligible.
-              Card / Google Pay is the primary option and sits first. */}
-          {cashAppAllowed && (
-            <View style={{ flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.sm }}>
-              {([['googlepay', '💳 Card / Google Pay'], ['cashapp', '⚡ Cash App'], ['bank', '🏦 Bank']] as const).map(([m, label]) => {
-                const active = depositMethod === m;
-                return (
-                  <TouchableOpacity
-                    key={m}
-                    style={{
-                      flex: 1, paddingVertical: 10, paddingHorizontal: 4, borderRadius: Radius.md, alignItems: 'center',
-                      borderWidth: 1,
-                      borderColor: active ? Colors.accent : Colors.border2,
-                      backgroundColor: active ? `${Colors.accent}22` : Colors.panel2,
-                    }}
-                    onPress={() => setDepositMethod(m)}
-                    activeOpacity={0.75}
-                  >
-                    <Text numberOfLines={2} style={{ color: active ? Colors.accent : Colors.muted, fontWeight: active ? '700' : '500', fontSize: FontSize.xs, textAlign: 'center' }}>
-                      {label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          )}
-          {cashAppAllowed && depositMethod === 'googlepay' && cashAppMaxCents > 0 && (
-            <Text style={[styles.creditsHint, { color: Colors.muted, marginTop: Spacing.xs }]}>
-              Card / Google Pay available up to ${(cashAppMaxCents / 100).toFixed(2)} per deposit. Enter a card in the payment sheet, or pay with Google Pay.
-            </Text>
-          )}
-          {cashAppAllowed && depositMethod === 'cashapp' && (
-            <Text style={[styles.creditsHint, { color: Colors.muted, marginTop: Spacing.xs }]}>
-              Approve in Cash App within 1 hour.
-              {cashAppMaxCents > 0 ? ` Cash App available up to $${(cashAppMaxCents / 100).toFixed(2)} per deposit.` : ''}
-            </Text>
-          )}
-          {(!cashAppAllowed || depositMethod === 'bank') && (
-            <Text style={[styles.creditsHint, { color: Colors.muted, marginTop: Spacing.xs }]}>
-              Takes 1–4 business days.
-            </Text>
-          )}
-
-          <View style={{ marginTop: Spacing.sm, gap: Spacing.sm }}>
-            {([
-              [[2500, '$25'], [5000,  '$50' ]],
-              [[10000, '$100'], [20000, '$200']],
-            ] as const).map((row, rowIdx) => (
-              <View key={rowIdx} style={styles.creditRow}>
-                {row.map(([cents, label]) => {
-                  const loading = buyingCredits === cents;
-                  return (
-                    <TouchableOpacity
-                      key={cents}
-                      style={[styles.creditBtn, loading && styles.creditBtnLoading]}
-                      onPress={() => handleAddCredits(cents)}
-                      disabled={buyingCredits !== null}
-                      activeOpacity={0.75}
-                    >
-                      {loading
-                        ? <ActivityIndicator size="small" color={Colors.foreground} />
-                        : <Text style={[styles.creditBtnText, { color: Colors.accent }]}>{label}</Text>
-                      }
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            ))}
-
-            {/* Custom amount — any value $20–$20,000 */}
-            <View style={styles.creditRow}>
-              <View style={[styles.customAmountWrap, { borderColor: Colors.border2, backgroundColor: Colors.panel2 }]}>
-                <Text style={[styles.customAmountPrefix, { color: Colors.muted }]}>$</Text>
-                <TextInput
-                  style={[styles.customAmountInput, { color: Colors.foreground }]}
-                  value={customAmount}
-                  onChangeText={setCustomAmount}
-                  placeholder="Custom amount"
-                  placeholderTextColor={Colors.placeholder}
-                  keyboardType="decimal-pad"
-                  returnKeyType="done"
-                  onSubmitEditing={handleCustomDeposit}
-                  editable={buyingCredits === null}
-                />
-              </View>
-              <TouchableOpacity
-                style={[styles.creditBtn, { flex: 0, paddingHorizontal: 18 }, (buyingCredits !== null || !customAmount.trim()) && styles.creditBtnLoading]}
-                onPress={handleCustomDeposit}
-                disabled={buyingCredits !== null || !customAmount.trim()}
-                activeOpacity={0.75}
-              >
-                <Text style={[styles.creditBtnText, { color: Colors.accent }]}>Deposit</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      )}
-
-      {/* iOS: no in-app purchase (Guideline 3.1.1) — but a clear link so buyers
-          always know where to top up. Opens the branded web /add-funds page.
-          This is a link to our website (like Manage Billing), not an in-app
-          purchase mechanism. Android/web use the in-app Add Funds card above. */}
-      {isBuyer && Platform.OS === 'ios' && (
+      {isBuyer && (
         <TouchableOpacity
           style={[styles.linkCard, { backgroundColor: Colors.panel, borderColor: Colors.borderOrange, shadowColor: Colors.glowColor }]}
-          onPress={openAddFunds}
+          onPress={() => navigation.navigate('Wallet')}
           activeOpacity={0.75}
+          accessibilityRole="button"
+          accessibilityLabel="Open wallet"
         >
           <View style={{ flex: 1 }}>
-            <Text style={[styles.linkCardTitle, { color: Colors.foreground }]}>💰  Add Funds</Text>
-            <Text style={[styles.linkCardSub, { color: Colors.muted }]}>Top up your wallet on the web · then unlock leads instantly from your balance</Text>
+            <Text style={[styles.linkCardTitle, { color: Colors.foreground }]}>Wallet</Text>
+            <Text style={[styles.linkCardSub, { color: Colors.muted }]}>Deposit, saved cards, history, and refunds</Text>
           </View>
           <Text style={[styles.linkArrow, { color: Colors.muted }]}>›</Text>
         </TouchableOpacity>
       )}
 
+
       {/* ── Account & billing (buyers only) ───────────────────── */}
       {isBuyer && (
         <TouchableOpacity
           style={[styles.linkCard, { backgroundColor: Colors.panel, borderColor: Colors.borderOrange, shadowColor: Colors.glowColor }]}
-          onPress={() => Linking.openURL(`${WEB_APP}/account`)}
+          onPress={() => navigation.navigate('SavedCards')}
           activeOpacity={0.75}
         >
           <View>
             <Text style={[styles.linkCardTitle, { color: Colors.foreground }]}>🧾  Manage Billing</Text>
-            <Text style={[styles.linkCardSub, { color: Colors.muted }]}>View purchases · Manage payment methods</Text>
+            <Text style={[styles.linkCardSub, { color: Colors.muted }]}>Saved cards and payment methods</Text>
           </View>
           <Text style={[styles.linkArrow, { color: Colors.muted }]}>›</Text>
         </TouchableOpacity>
@@ -735,6 +566,20 @@ export function AccountScreen() {
           </TouchableOpacity>
         </View>
       )}
+
+      <TouchableOpacity
+        style={[styles.linkCard, { backgroundColor: Colors.panel, borderColor: Colors.borderOrange, shadowColor: Colors.glowColor }]}
+        onPress={() => navigation.navigate('AlertSettings')}
+        activeOpacity={0.75}
+        accessibilityRole="button"
+        accessibilityLabel="Trades, areas, and alert settings"
+      >
+        <View>
+          <Text style={[styles.linkCardTitle, { color: Colors.foreground }]}>Trades, areas, and alerts</Text>
+          <Text style={[styles.linkCardSub, { color: Colors.muted }]}>Categories, zip codes, radius, and SMS</Text>
+        </View>
+        <Text style={[styles.linkArrow, { color: Colors.muted }]}>›</Text>
+      </TouchableOpacity>
 
       {/* ── Notifications ──────────────────────────────────────── */}
       <View style={[styles.card, { backgroundColor: Colors.panel, borderColor: Colors.borderOrange, shadowColor: Colors.glowColor }]}>

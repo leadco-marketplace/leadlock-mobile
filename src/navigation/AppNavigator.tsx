@@ -3,11 +3,9 @@ import { View, ActivityIndicator } from 'react-native';
 import { NavigationContainer, DefaultTheme, LinkingOptions } from '@react-navigation/native';
 import { useAuth }            from '@/contexts/AuthContext';
 import { AuthNavigator }      from './AuthNavigator';
-import { BuyerNavigator }     from './BuyerNavigator';
-import { ProviderNavigator }  from './ProviderNavigator';
+import { MainNavigator }      from './MainNavigator';
 import { AdminNavigator }     from './AdminNavigator';
 import { OnboardingScreen }   from '@/screens/onboarding/OnboardingScreen';
-import { ChooseAccountScreen } from '@/screens/auth/ChooseAccountScreen';
 import { WelcomeTour }        from '@/components/WelcomeTour';
 import { maybePromptForReview } from '@/lib/rateApp';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -63,12 +61,13 @@ const linking: LinkingOptions<any> = {
       // BuyerNavigator is a Stack → BuyerTabs (Tab) → individual screens.
       // The nested path must mirror the actual navigator hierarchy so that
       // leadco://my-leads correctly reaches the MyLeads Tab screen.
-      BuyerTabs: {
+      MainTabs: {
         screens: {
-          LiveFeed: 'live-feed',
-          MyLeads:  'my-leads',
-          Alerts:   'alerts',
-          Account:  'account',
+          Buy: 'live-feed',
+          Sell: 'sell',
+          Wallet: 'wallet',
+          Inbox: 'inbox',
+          Account: 'account',
         },
       },
     },
@@ -76,25 +75,23 @@ const linking: LinkingOptions<any> = {
 };
 
 export function AppNavigator() {
-  const { session, profile, loading, isGuest, authStart, dual, activeRole, effectiveRole } = useAuth();
+  const { session, profile, loading, isGuest, authStart, effectiveRole } = useAuth();
   const { setPreDashboard, mode } = useTheme();
   // Live navigation theme — recomputed whenever the appearance mode changes so
   // the tab bar + scene backgrounds follow light/dark/inner-light.
   const navTheme = useMemo(() => buildNavTheme(mode), [mode]);
 
-  // Dual account that hasn't picked a side yet → the sign-in gate. Single-role
-  // accounts are never dual, so this is always false for them.
-  const needsGate = !!session && !isGuest && !!profile && dual && !activeRole;
-
-  // Buyer side needs onboarding. Single-role buyers use onboarding_complete
-  // exactly as before; a dual account's buyer side uses its own buyer_ready flag.
+  const canBuy = !!profile?.can_buy || profile?.role === 'buyer' || profile?.role === 'admin';
+  const canSell = !!profile?.can_sell || profile?.role === 'provider' || profile?.role === 'admin';
   const buyerNeedsOnboarding =
-    !!session && !isGuest && !!profile && effectiveRole === 'buyer' &&
-    (dual ? !profile.buyer_ready : !profile.onboarding_complete);
+    !!session && !isGuest && !!profile && canBuy &&
+    !(profile.buyer_ready || profile.onboarding_complete);
+  const sellerNeedsOnboarding =
+    !!session && !isGuest && !!profile && canSell && !canBuy && !profile.onboarding_complete;
+  const needsOnboarding = buyerNeedsOnboarding || sellerNeedsOnboarding;
 
-  // Pre-dashboard surfaces (launch, login, signup, gate, onboarding) are always DARK.
   const preDashboard =
-    loading || (!session && !isGuest) || needsGate || buyerNeedsOnboarding;
+    loading || (!session && !isGuest) || needsOnboarding;
 
   useEffect(() => {
     setPreDashboard(preDashboard);
@@ -107,14 +104,14 @@ export function AppNavigator() {
   // entry; we just guard against re-firing within a single app session.
   const reviewAsked = useRef(false);
   useEffect(() => {
-    const inApp = !!session && !isGuest && !!profile && !needsGate && !buyerNeedsOnboarding;
+    const inApp = !!session && !isGuest && !!profile && !needsOnboarding;
     if (inApp && !reviewAsked.current) {
       reviewAsked.current = true;
       const t = setTimeout(() => { maybePromptForReview(); }, 4000); // let the UI settle first
       return () => clearTimeout(t);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, isGuest, profile, needsGate, buyerNeedsOnboarding]);
+  }, [session, isGuest, profile, needsOnboarding]);
 
   if (loading) {
     return (
@@ -124,13 +121,7 @@ export function AppNavigator() {
     );
   }
 
-  // Gate first: a dual account must pick which side to open.
-  if (needsGate) {
-    return <ChooseAccountScreen />;
-  }
-
-  // Buyer onboarding gate (mirrors web middleware). Single screen, no nav.
-  if (buyerNeedsOnboarding) {
+  if (needsOnboarding) {
     return <OnboardingScreen />;
   }
 
@@ -139,8 +130,8 @@ export function AppNavigator() {
   // Account → "Replay Tutorial" button actually reopens it (and it auto-shows
   // once per role on first login).
   const tourRole: 'buyer' | 'provider' | null =
-    !!session && !isGuest && (effectiveRole === 'buyer' || effectiveRole === 'provider')
-      ? effectiveRole
+    !!session && !isGuest && profile && profile.role !== 'admin'
+      ? (profile.can_sell && !profile.can_buy ? 'provider' : 'buyer')
       : null;
 
   return (
@@ -148,12 +139,10 @@ export function AppNavigator() {
       {!session && !isGuest
         ? <AuthNavigator initialRouteName={authStart} />
         : isGuest
-          ? <BuyerNavigator />
+          ? <MainNavigator />
           : effectiveRole === 'admin'
             ? <AdminNavigator />
-            : effectiveRole === 'provider'
-              ? <ProviderNavigator />
-              : <BuyerNavigator />
+            : <MainNavigator />
       }
       {tourRole && <WelcomeTour role={tourRole} />}
     </NavigationContainer>

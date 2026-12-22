@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View, Text, FlatList, StyleSheet, ActivityIndicator,
-  TouchableOpacity, Linking, Alert,
+  TouchableOpacity, Alert,
   LayoutAnimation, Platform, UIManager,
 } from 'react-native';
 import * as Location from 'expo-location';
@@ -10,17 +10,18 @@ import { notificationEvents } from '@/lib/notificationEvents';
 import { StackActions } from '@react-navigation/native';
 import { supabase } from '@/lib/supabase';
 import { leadsApi, paymentsApi, preferencesApi, Lead, Preference, BuyerLocation } from '@/lib/api';
-import { HIDE_IN_APP_FUNDING } from '@/lib/payments-policy';
-import { useStripe, initStripe } from '@stripe/stripe-react-native';
+import { walletApi, type BonusOffer } from '@/api/wallet';
+import { leadPaymentsApi } from '@/api/payments';
+import { ensureStripe, walletPaySheetOptions } from '@/lib/stripePay';
+import { useStripe } from '@stripe/stripe-react-native';
+import * as Haptics from 'expo-haptics';
+import { SkeletonList } from '@/components/Skeleton';
 import { LeadCard }      from '@/components/LeadCard';
 import { UnlockModal }   from '@/components/UnlockModal';
 import { ScreenShell }   from '@/components/ScreenShell';
 import { Colors, FontSize, Spacing, Radius, Shadow } from '@/theme';
 import { useTheme }      from '@/contexts/ThemeContext';
 import { useAuth }       from '@/contexts/AuthContext';
-import Constants from 'expo-constants';
-
-const WEB_APP = (Constants.expoConfig?.extra?.apiBaseUrl as string) ?? 'https://www.nabbitmarketplace.com';
 
 // LayoutAnimation is enabled by default on iOS; Android needs the experimental
 // flag (guarded — it's a no-op on the new architecture where it's always on).
@@ -63,6 +64,7 @@ export function LiveFeedScreen() {
   // Leads currently in the 4-second "just sold" hold: they keep their list
   // position (sorted as if still available) and render with the SOLD stamp.
   const [justSoldIds,   setJustSoldIds]  = useState<Set<string>>(new Set());
+  const [bonusOffer,    setBonusOffer]   = useState<BonusOffer | null>(null);
 
   const flatListRef = useRef<FlatList<Lead>>(null);
   // Always holds the latest `load` so the realtime subscription isn't stale
@@ -209,6 +211,7 @@ export function LiveFeedScreen() {
       // user was on another tab / in the Stripe checkout. Without this the
       // balance chip only updated after an unrelated action.
       refreshProfile();
+      walletApi.bonusOffer().then(setBonusOffer).catch(() => setBonusOffer(null));
       // Pick up a highlight that was emitted before this screen got focus
       // (cold-start: emit fires before LiveFeedScreen subscribes).
       const pending = notificationEvents.consume();
@@ -365,55 +368,30 @@ export function LiveFeedScreen() {
     setModalLead(lead);  // open the payment modal
   }
 
+  function markSold(leadId: string) {
+    prevStatusesRef.current.set(leadId, 'sold');
+    setLeads(prev => prev.map(l =>
+      l.id === leadId ? { ...l, status: 'sold', sold_at: new Date().toISOString() } : l
+    ));
+  }
+
   async function proceedUnlock(lead: Lead) {
     setUnlocking(lead.id);
     try {
       const { purchase_id } = await leadsApi.unlock(lead.id);
-      // This user bought it — never show them the "just sold" stamp for it
       selfPurchasedRef.current.add(lead.id);
-      await refreshProfile();   // update credit balance
-      // Pass purchase_id so LeadDetailScreen can look up the specific purchase
-      // directly rather than scanning all purchases — avoids the 6-second polling
-      // race that showed "not unlocked" when the DB write was briefly invisible.
-      // StackActions.push always creates a fresh screen instance in the parent
-      // Stack navigator regardless of the current Tab context. navigation.push()
-      // alone is a Stack-only method and is not available on Tab navigation
-      // objects — calling it from here would fail silently and fall back to the
-      // deduplicating navigate(), which is exactly the bug we're fixing.
+      await refreshProfile();
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       navigation.dispatch(StackActions.push('LeadDetail', { leadId: lead.id, purchaseId: purchase_id, justPurchased: true }));
     } catch (e: any) {
       if (e.message === 'insufficient_credits') {
-        // Store builds (iOS + Android): no in-app card purchase (App Store 3.1.1
-        // + Google Play Payments policy). The buyer unlocks only from existing
-        // wallet balance; funding happens on the web.
-        if (HIDE_IN_APP_FUNDING) {
-          Alert.alert(
-            'Not enough balance',
-            "You don't have enough balance to unlock this lead. Add funds to your wallet from your account on the web, then unlock instantly from your balance.",
-            [{ text: 'OK' }]
-          );
-          return;
-        }
-        // Web only: new buyers get an in-app debit-card trial for their first 3
-        // leads (native PaymentSheet). Once used up the server returns
-        // card_intro_exhausted and we route to ACH.
-        await tryCardIntroPurchase(lead);
+        await tryCardPurchase(lead);
       } else if (e.message === 'already_sold') {
-        // Mark the previous-snapshot status as sold too, so the follow-up
-        // refetch doesn't re-trigger a stamp (the user already got this alert
-        // and the card has already sunk via the local update below).
-        prevStatusesRef.current.set(lead.id, 'sold');
-        setLeads(prev => prev.map(l =>
-          l.id === lead.id ? { ...l, status: 'sold', sold_at: new Date().toISOString() } : l
-        ));
-        Alert.alert(
-          '🔒 Lead Just Sold',
-          'Another buyer purchased this lead a moment before you.',
-          [{ text: 'OK' }]
-        );
+        markSold(lead.id);
+        Alert.alert('Lead just sold', 'Another buyer purchased this lead a moment before you.');
         load(true);
       } else {
-        Alert.alert('⚠️ Unlock Error', e.message ?? 'Something went wrong. Please try again.');
+        Alert.alert('Could not unlock', e.message ?? 'Something went wrong. Please try again.');
         setError(e.message);
       }
     } finally {
@@ -421,34 +399,18 @@ export function LiveFeedScreen() {
     }
   }
 
-  // ── In-app debit-card / Apple Pay purchase (first 3 leads) ─────────────────
-  // Opens Stripe's native PaymentSheet. On success the Stripe webhook finalizes
-  // the purchase (debit-only check, mark sold, credit provider); we then open
-  // the lead. If the intro trial is exhausted, route to ACH Add Funds.
-  async function tryCardIntroPurchase(lead: Lead) {
+  async function tryCardPurchase(lead: Lead) {
     try {
       const intent = await paymentsApi.createCardIntent(lead.id);
-
-      // If the app config has no publishable key yet, use the one the server
-      // returned so PaymentSheet can still initialize.
-      if (intent.publishableKey) {
-        try {
-          await initStripe({
-            publishableKey: intent.publishableKey,
-            merchantIdentifier: (Constants.expoConfig?.extra?.stripeMerchantId as string) ?? 'merchant.com.leadco.marketplace',
-          });
-        } catch { /* provider already initialized — fine */ }
-      }
+      await ensureStripe(intent.publishableKey);
 
       const { error: initErr } = await initPaymentSheet({
-        merchantDisplayName: 'Nabbit Marketplace',
+        ...walletPaySheetOptions('payment'),
         customerId: intent.customerId,
         customerEphemeralKeySecret: intent.ephemeralKey,
         paymentIntentClientSecret: intent.clientSecret,
-        // Apple Pay is disabled until the Apple Merchant ID is created (see
-        // Card-Intro-Setup.md). Card payments work without it. To re-enable,
-        // restore `applePay: { merchantCountryCode: 'US' }` and the
-        // merchantIdentifier in app.json, then rebuild.
+        applePay: { merchantCountryCode: 'US' },
+        googlePay: Platform.OS === 'android' ? { merchantCountryCode: 'US', testEnv: __DEV__ } : undefined,
         allowsDelayedPaymentMethods: false,
       });
       if (initErr) {
@@ -458,42 +420,53 @@ export function LiveFeedScreen() {
 
       const { error: payErr } = await presentPaymentSheet();
       if (payErr) {
-        // User cancelling the sheet is not an error we should surface loudly.
         if (payErr.code !== 'Canceled') {
           Alert.alert('Payment not completed', payErr.message ?? 'Please try again.');
         }
         return;
       }
 
-      // Payment succeeded. The webhook finalizes the purchase; LeadDetail polls
-      // for it. Note: a credit card would be auto-refunded server-side.
-      // This user bought it — never show them the "just sold" stamp for it.
       selfPurchasedRef.current.add(lead.id);
+      let paid = false;
+      for (let i = 0; i < 8; i++) {
+        try {
+          const st = await leadPaymentsApi.pollCardIntent(lead.id, intent.purchaseId);
+          if (st.leadGone || st.status === 'refunded') {
+            markSold(lead.id);
+            Alert.alert('Lead just sold', st.message ?? 'Another buyer purchased this lead a moment before you. Your card was refunded.');
+            load(true);
+            return;
+          }
+          if (st.status === 'paid') { paid = true; break; }
+          if (st.status === 'failed') {
+            Alert.alert('Payment failed', st.failureReason ?? 'Please try another card.');
+            return;
+          }
+        } catch { /* webhook may still be catching up */ }
+        await new Promise((r) => setTimeout(r, 700));
+      }
       await refreshProfile();
-      Alert.alert(
-        '✅ Payment received',
-        "We're unlocking your lead now. If you paid with a credit card, it will be refunded — this trial is debit-card only.",
-      );
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      if (!paid) {
+        Alert.alert('Payment received', 'We are unlocking your lead now.');
+      }
       navigation.dispatch(StackActions.push('LeadDetail', { leadId: lead.id, purchaseId: intent.purchaseId, justPurchased: true }));
     } catch (ce: any) {
-      if (ce.message === 'card_intro_exhausted') {
+      if (ce.message === 'already_sold' || ce.message === 'already_purchased') {
+        markSold(lead.id);
+        Alert.alert('Lead just sold', 'Another buyer purchased this lead a moment before you.');
+        load(true);
+      } else if (ce.message === 'card_intro_exhausted') {
         Alert.alert(
-          'Add funds to continue',
-          "You've used your 3 card purchases. Add funds by bank (ACH) to keep buying leads — it's cheaper and unlocks instantly from your balance.",
+          'Pay from your wallet',
+          bonusOffer
+            ? 'Card checkout is not available for this lead right now. Deposit and get a bonus, then unlock from your balance.'
+            : 'Card checkout is not available for this lead right now. Add funds to your wallet, then unlock from your balance.',
           [
             { text: 'Cancel', style: 'cancel' },
-            { text: 'Add Funds', onPress: () => navigation.navigate('Account') },
-          ]
+            { text: 'Open wallet', onPress: () => navigation.navigate('Wallet') },
+          ],
         );
-      } else if (ce.message === 'already_sold' || ce.message === 'already_purchased') {
-        // Keep the previous-snapshot status in sync so the refetch doesn't
-        // re-trigger a stamp for a sale the user was already alerted about.
-        prevStatusesRef.current.set(lead.id, 'sold');
-        setLeads(prev => prev.map(l =>
-          l.id === lead.id ? { ...l, status: 'sold', sold_at: new Date().toISOString() } : l
-        ));
-        Alert.alert('🔒 Lead Just Sold', 'Another buyer purchased this lead a moment before you.');
-        load(true);
       } else {
         Alert.alert('Payment error', ce.message ?? 'Something went wrong. Please try again.');
       }
@@ -503,8 +476,8 @@ export function LiveFeedScreen() {
   if (loading) {
     return (
       <ScreenShell scrollable={false}>
-        <View style={styles.centered}>
-          <ActivityIndicator color={Colors.orange} size="large" />
+        <View style={{ padding: Spacing.md }}>
+          <SkeletonList count={5} />
         </View>
       </ScreenShell>
     );
@@ -662,11 +635,22 @@ export function LiveFeedScreen() {
     <UnlockModal
       lead={modalLead}
       visible={modalLead !== null}
+      walletCents={profile?.credits_cents ?? 0}
+      bonusTitle={bonusOffer ? (bonusOffer.title || 'Deposit and get a bonus') : null}
       onCancel={() => setModalLead(null)}
       onConfirm={() => {
         const lead = modalLead!;
         setModalLead(null);
         proceedUnlock(lead);
+      }}
+      onPayCard={() => {
+        const lead = modalLead!;
+        setModalLead(null);
+        tryCardPurchase(lead);
+      }}
+      onDepositBonus={() => {
+        setModalLead(null);
+        navigation.navigate('Wallet');
       }}
     />
     </>

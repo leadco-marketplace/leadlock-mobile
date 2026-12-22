@@ -56,6 +56,8 @@ Notifications.setNotificationHandler({
     shouldShowAlert: true,
     shouldPlaySound: true,
     shouldSetBadge:  true,
+    shouldShowBanner: true,
+    shouldShowList: true,
   }),
 });
 
@@ -225,7 +227,7 @@ function PushResponseHandler() {
       // ── Provider: their submitted lead was purchased ───────────────────────
       if (type === 'lead_sold') {
         tryNavigate(() => {
-          navigationRef.current!.navigate('MySubmissions' as never);
+          (navigationRef.current as any)?.navigate('MySubmissions');
         });
         return;
       }
@@ -233,7 +235,7 @@ function PushResponseHandler() {
       // ── Provider: legacy signal push → the Messages inbox (signals retired) ─
       if (type === 'lead_signal') {
         tryNavigate(() => {
-          navigationRef.current!.navigate('MessagesTab' as never);
+          (navigationRef.current as any)?.navigate('Messages');
         });
         return;
       }
@@ -242,15 +244,13 @@ function PushResponseHandler() {
       if (type === 'lead_signal_response' && leadId) {
         tryNavigate(() => {
           // First navigate to My Leads tab so it's in the stack…
-          navigationRef.current!.navigate('BuyerTabs' as never, {
-            screen: 'MyLeads',
-          } as never);
+          (navigationRef.current as any)?.navigate('MainTabs', { screen: 'Buy' });
           // …then push LeadDetail on top (100 ms delay so BuyerTabs settles first)
           setTimeout(() => {
-            navigationRef.current?.navigate('LeadDetail' as never, {
+            (navigationRef.current as any)?.navigate('LeadDetail', {
               leadId,
               purchaseId,
-            } as never);
+            });
           }, 100);
         });
         return;
@@ -274,14 +274,14 @@ function PushResponseHandler() {
         const role = data?.role as string | undefined;
         if (role === 'provider') {
           tryNavigate(() => {
-            (navigationRef.current as any)?.navigate('MessagesTab', {
+            (navigationRef.current as any)?.navigate('Messages', {
               screen: 'ReachChat',
               params: { leadId },
             });
           });
         } else {
           tryNavigate(() => {
-            (navigationRef.current as any)?.navigate('BuyerTabs', { screen: 'MyLeads' });
+            (navigationRef.current as any)?.navigate('MainTabs', { screen: 'Buy' });
             setTimeout(() => {
               (navigationRef.current as any)?.navigate('LeadDetail', { leadId, purchaseId });
             }, 100);
@@ -298,9 +298,7 @@ function PushResponseHandler() {
 
       // Navigate to ensure the LiveFeed tab is visible.
       tryNavigate(() => {
-        navigationRef.current!.navigate('BuyerTabs' as never, {
-          screen: 'LiveFeed',
-        } as never);
+        (navigationRef.current as any)?.navigate('MainTabs', { screen: 'Buy' });
       });
     }
 

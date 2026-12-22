@@ -1,17 +1,20 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  View, Text, TextInput, TouchableOpacity, StyleSheet, Linking, ScrollView, Keyboard, Platform, Alert,
+  View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Keyboard, Alert,
 } from 'react-native';
+import { useStripe } from '@stripe/stripe-react-native';
 import { ScreenShell } from '@/components/ScreenShell';
 import { Input } from '@/components/Input';
 import { Button } from '@/components/Button';
 import { useAuth } from '@/contexts/AuthContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import {
-  categoriesApi, areasApi, phoneVerifyApi, onboardingApi, walletApi, promoApi,
+  categoriesApi, areasApi, phoneVerifyApi, onboardingApi, promoApi,
   ServiceCategory, ServiceArea,
 } from '@/lib/api';
-import { HIDE_IN_APP_FUNDING } from '@/lib/payments-policy';
+import { walletApi } from '@/api/wallet';
+import { sellerApi } from '@/api/seller';
+import { ensureStripe, walletPaySheetOptions, cardDepositMethod } from '@/lib/stripePay';
 import { Colors, Spacing, Radius, FontSize } from '@/theme';
 
 /**
@@ -37,6 +40,9 @@ const GREEN = '#4ade80';
 
 export function OnboardingScreen() {
   const { user, profile, refreshProfile } = useAuth();
+  const { initPaymentSheet, presentPaymentSheet } = useStripe();
+  const canBuy = !!profile?.can_buy || profile?.role === 'buyer' || profile?.role === 'admin';
+  const canSell = !!profile?.can_sell || profile?.role === 'provider';
 
   // Styles must be rebuilt when the theme changes: applyTheme() mutates the
   // Colors object, so a module-level StyleSheet.create would freeze whatever
@@ -162,17 +168,28 @@ export function OnboardingScreen() {
     setError(null);
     try {
       const picked = selectedAreas;
-      const res = await onboardingApi.complete({
-        firstName:         firstName.trim(),
-        lastName:          lastName.trim(),
-        companyName:       companyName.trim(),
-        phone:             phone.trim(),
-        serviceCategories: selectedCats,
-        states:            [...new Set(picked.map(a => a.state).filter(Boolean))],
-        cities:            [...new Set(picked.map(a => a.city).filter(Boolean))],
-        areaNames:         picked.map(a => a.name),
-        areaIds:           picked.map(a => a.id),
-      });
+      if (canBuy) {
+        await onboardingApi.complete({
+          firstName:         firstName.trim(),
+          lastName:          lastName.trim(),
+          companyName:       companyName.trim(),
+          phone:             phone.trim(),
+          serviceCategories: selectedCats,
+          states:            [...new Set(picked.map(a => a.state).filter(Boolean))],
+          cities:            [...new Set(picked.map(a => a.city).filter(Boolean))],
+          areaNames:         picked.map(a => a.name),
+          areaIds:           picked.map(a => a.id),
+        });
+      }
+      if (canSell) {
+        await sellerApi.completeOnboarding({
+          firstName: firstName.trim(),
+          lastName: lastName.trim(),
+          companyName: companyName.trim(),
+          phone: phone.trim(),
+          services: selectedCats.map((category) => ({ category, area_ids: picked.map((a) => a.id) })),
+        });
+      }
       setSaved(true);
       return true;
     } catch (e: any) {
@@ -227,12 +244,49 @@ export function OnboardingScreen() {
   async function addFunds(amountCents: number) {
     setBuyingCents(amountCents);
     try {
-      const { checkoutUrl } = await walletApi.depositCheckout(amountCents);
-      // Lift the gate first so the leadco:// return deep-link lands on Account
-      await refreshProfile();
-      await Linking.openURL(checkoutUrl);
+      const intent = await walletApi.depositIntent(amountCents, cardDepositMethod());
+      await ensureStripe(intent.publishableKey);
+      const { error: initErr } = await initPaymentSheet({
+        ...walletPaySheetOptions('payment'),
+        paymentIntentClientSecret: intent.clientSecret,
+        customerId: intent.customerId,
+        customerEphemeralKeySecret: intent.ephemeralKey,
+      });
+      if (initErr) {
+        setError(initErr.message ?? 'Could not start payment.');
+        return;
+      }
+      const { error: payErr } = await presentPaymentSheet();
+      if (payErr && payErr.code !== 'Canceled') {
+        setError(payErr.message ?? 'Payment was not completed.');
+      }
     } catch (e: any) {
-      setError(e.message ?? 'Could not open checkout. You can add funds later from Account.');
+      setError(e.message ?? 'Could not start checkout. You can add funds later from Wallet.');
+    } finally {
+      setBuyingCents(null);
+    }
+  }
+
+  async function saveCard() {
+    setBuyingCents(-1);
+    try {
+      const intent = await walletApi.setupIntent();
+      if (!intent?.clientSecret) {
+        setError('You can add a card later from Wallet. Apple Pay and Google Pay still work at checkout.');
+        return;
+      }
+      await ensureStripe(intent.publishableKey);
+      const { error: initErr } = await initPaymentSheet({
+        ...walletPaySheetOptions('setup'),
+        setupIntentClientSecret: intent.clientSecret,
+        customerId: intent.customerId,
+        customerEphemeralKeySecret: intent.ephemeralKey,
+      });
+      if (initErr) { setError(initErr.message ?? 'Could not start card setup.'); return; }
+      const { error: payErr } = await presentPaymentSheet();
+      if (payErr && payErr.code !== 'Canceled') setError(payErr.message ?? 'Card was not saved.');
+    } catch (e: any) {
+      setError(e.message ?? 'Could not save a card right now.');
     } finally {
       setBuyingCents(null);
     }
@@ -503,10 +557,11 @@ export function OnboardingScreen() {
             ))}
           </View>
 
-          {/* Store builds (iOS + Android) hide in-app funding — buyers add funds
-              on the web; this optional starter-deposit shows on web only. */}
-          {!HIDE_IN_APP_FUNDING && (
+          {canBuy && (
             <View style={styles.card}>
+              <Text style={styles.cardTitle}>Payment method <Text style={{ color: Colors.muted, fontWeight: '400' }}>(optional)</Text></Text>
+              <Text style={styles.cardHint}>Save a card, or pay each lead with Apple Pay, Google Pay, or your wallet. You can skip this and set it up later.</Text>
+              <Button label={buyingCents === -1 ? 'Opening…' : 'Save a card'} onPress={saveCard} loading={buyingCents === -1} fullWidth />
               <Text style={styles.cardTitle}>Add starter funds <Text style={{ color: Colors.muted, fontWeight: '400' }}>(optional)</Text></Text>
               <Text style={styles.cardHint}>Load your account so you&apos;re ready to unlock leads the moment you find one. Credits never expire.</Text>
               <View style={[styles.row, { marginTop: Spacing.sm }]}>
@@ -521,6 +576,12 @@ export function OnboardingScreen() {
                   </TouchableOpacity>
                 ))}
               </View>
+            </View>
+          )}
+          {canSell && (
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>Selling is ready after this</Text>
+              <Text style={styles.cardHint}>After you start, open Sell to submit leads, enable Text-to-Submit, and set up Stripe payouts.</Text>
             </View>
           )}
 

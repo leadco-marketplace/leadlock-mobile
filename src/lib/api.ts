@@ -1,80 +1,6 @@
-import Constants from 'expo-constants';
-import { supabase } from './supabase';
+import { BASE, authHeaders, request } from '@/api/client';
 
-export const BASE = (Constants.expoConfig?.extra?.apiBaseUrl as string) ?? 'https://www.nabbitmarketplace.com';
-
-/** Exported so screens that need a raw fetch (e.g. submit lead with duplicate handling) can share the same auth token logic. */
-export async function authHeaders(): Promise<Record<string, string>> {
-  let { data: { session } } = await supabase.auth.getSession();
-  // Access tokens live 60 minutes and iOS suspends the auto-refresh timer in
-  // the background — an app woken after ~1h can hand out an EXPIRED token,
-  // which the API silently treats as "not logged in" (guest): My Matches
-  // empties, notification taps toast "no longer available". Caught live on
-  // 58-minute-old notifications. Refresh proactively when expired or within
-  // 30s of it.
-  const expiresAtMs = (session?.expires_at ?? 0) * 1000;
-  if (session && expiresAtMs < Date.now() + 30_000) {
-    try {
-      const { data } = await supabase.auth.refreshSession();
-      if (data.session) session = data.session;
-    } catch { /* keep the old token — server 401 will surface it */ }
-  }
-  const token = session?.access_token;
-  return {
-    'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  };
-}
-
-async function request<T>(path: string, opts?: RequestInit): Promise<T> {
-  const headers = await authHeaders();
-  // Force a network trip on every call — prevents iOS NSURLSession from
-  // serving a stale cached response (e.g. old My Leads list right after a purchase).
-  // Cache-Control alone is NOT enough on iOS: every GET also gets a unique
-  // ?_t= timestamp param. (My Submissions was stuck on a cached empty list
-  // forever because only /api/my-leads had the buster.)
-  const method = (opts?.method ?? 'GET').toUpperCase();
-  if (method === 'GET') {
-    path += (path.includes('?') ? '&' : '?') + `_t=${Date.now()}`;
-  }
-  const doFetch = (hdrs: Record<string, string>) => fetch(`${BASE}${path}`, {
-    ...opts,
-    headers: {
-      ...hdrs,
-      ...opts?.headers,
-      'Cache-Control': 'no-cache',
-      Pragma:          'no-cache',
-    },
-  });
-
-  let res = await doFetch(headers);
-
-  // 401 with a token attached = the token died mid-flight (expiry race).
-  // Force-refresh the session and retry ONCE with the new token.
-  if (res.status === 401 && headers.Authorization) {
-    try {
-      const { data } = await supabase.auth.refreshSession();
-      if (data.session?.access_token) {
-        res = await doFetch({ ...headers, Authorization: `Bearer ${data.session.access_token}` });
-      }
-    } catch { /* fall through to the error below */ }
-  }
-
-  // Read as text first: a transient gateway error (Cloudflare/Supabase 525,
-  // Vercel 502/504) returns an HTML page, not JSON. res.json() would throw and
-  // its message = the raw HTML — which screens then rendered verbatim in the UI.
-  const text = await res.text();
-  let body: any = null;
-  try { body = text ? JSON.parse(text) : null; } catch { /* non-JSON error page */ }
-  if (!res.ok) {
-    const msg = body?.error
-      ?? (res.status >= 500
-        ? 'Connection problem — please try again in a moment.'
-        : `Request failed (${res.status})`);
-    throw new Error(msg);
-  }
-  return body as T;
-}
+export { BASE, authHeaders };
 
 // ── Leads ─────────────────────────────────────────────────────────────────
 export type Lead = {
@@ -217,10 +143,9 @@ export interface CallLogEntry {
   } | null;
 }
 
-// ── In-app card intro purchase ──────────────────────────────────────────────
-// First 3 leads may be bought directly with a debit card / Apple Pay via the
-// native PaymentSheet. Throws Error('card_intro_exhausted') once the trial is
-// used up (caller then routes to ACH Add Funds), or Error('already_sold').
+// ── In-app card / Apple Pay / Google Pay purchase ───────────────────────────
+// Every lead may be paid with PaymentSheet. The server decides eligibility;
+// the client does not assume a 3-lead intro cap.
 export type CardIntent = {
   clientSecret:   string;
   ephemeralKey:   string;
@@ -228,7 +153,7 @@ export type CardIntent = {
   publishableKey: string | null;
   purchaseId:     string;
   amountCents:    number;
-  introRemaining: number;
+  introRemaining?: number;
 };
 
 export const paymentsApi = {

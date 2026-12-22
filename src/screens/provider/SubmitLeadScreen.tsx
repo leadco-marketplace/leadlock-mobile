@@ -1055,7 +1055,7 @@ export function SubmitLeadScreen({ navigation }: any) {
 
           {/* ── Faster: submit by chat ── */}
           <TouchableOpacity
-            onPress={() => navigation.navigate('SubmissionsTab', { screen: 'LeadChat' })}
+            onPress={() => navigation.navigate('LeadChat')}
             activeOpacity={0.8}
             style={{
               flexDirection: 'row', alignItems: 'center', gap: 10,

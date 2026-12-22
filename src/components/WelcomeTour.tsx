@@ -36,18 +36,18 @@ function nav(name: string, params?: object) {
 const STEPS: Record<Role, Step[]> = {
   buyer: [
     { tabIndex: null, title: 'Welcome to Nabbit 👋', body: "Let's take a quick, hands-on tour. I'll highlight each part of the app as we go." },
-    { tabIndex: 0, title: 'Your live feed', body: 'Real, local jobs land here the moment they come in. This is your home base.', navigate: () => nav('BuyerTabs', { screen: 'LiveFeed' }) },
-    { tabIndex: 1, title: 'Your unlocked leads', body: 'Leads you unlock live here. Tap to call the customer through a private number — our AI confirms it was genuine.', navigate: () => nav('BuyerTabs', { screen: 'MyLeads' }) },
-    { tabIndex: 2, title: 'Set your alerts', body: "Pick your trades and areas so we only ping you about jobs you want — and show how far away each one is.", navigate: () => nav('BuyerTabs', { screen: 'Alerts' }) },
-    { tabIndex: 3, title: 'Account & wallet', body: 'Top up to unlock leads — your first lead is free. Manage your profile and replay this tour here anytime.', navigate: () => nav('BuyerTabs', { screen: 'Account' }) },
+    { tabIndex: 0, title: 'Your live feed', body: 'Real, local jobs land here the moment they come in. This is your home base.', navigate: () => nav('MainTabs', { screen: 'Buy' }) },
+    { tabIndex: 1, title: 'Sell your leads', body: 'Have extra jobs? Open Sell to submit them, text them in, and get paid when they sell.', navigate: () => nav('MainTabs', { screen: 'Sell' }) },
+    { tabIndex: 2, title: 'Wallet', body: 'Deposit with Apple Pay, Google Pay, or card. Unlock leads instantly from your balance.', navigate: () => nav('MainTabs', { screen: 'Wallet' }) },
+    { tabIndex: 3, title: 'Inbox & account', body: 'Lead alerts, announcements, profile, trades, and areas live here.', navigate: () => nav('MainTabs', { screen: 'Inbox' }) },
     { tabIndex: null, title: "You're all set ✅", body: 'Head to your feed and grab your first lead. Replay this tour anytime from Account.' },
   ],
   provider: [
     { tabIndex: null, title: 'Welcome to Nabbit 👋', body: "Let's walk through how you turn leads into income. I'll highlight each part as we go." },
-    { tabIndex: 1, title: 'Submit a lead', body: 'Add a lead here — or text it straight to your dedicated Nabbit number with Text-to-Submit.', navigate: () => nav('SubmitLeadTab') },
-    { tabIndex: 0, title: 'Track & get paid', body: "Every lead and sale shows here. You're paid the moment a lead SELLS to a buyer.", navigate: () => nav('SubmissionsTab', { screen: 'MySubmissions' }) },
-    { tabIndex: 2, title: 'Messages', body: "When a buyer has trouble reaching a customer, they tap chips here — reply with a tap so the lead stays sold.", navigate: () => nav('MessagesTab') },
-    { tabIndex: 3, title: 'Account', body: 'Manage your profile, payouts, and replay this tour anytime. Tip: build AI landing pages on the web dashboard.', navigate: () => nav('AccountTab') },
+    { tabIndex: 1, title: 'Submit a lead', body: 'Add a lead here — or text it straight to your dedicated Nabbit number with Text-to-Submit.', navigate: () => nav('MainTabs', { screen: 'Sell' }) },
+    { tabIndex: 0, title: 'Buy leads too', body: 'Open Buy anytime to browse live jobs and unlock the ones you want.', navigate: () => nav('MainTabs', { screen: 'Buy' }) },
+    { tabIndex: 2, title: 'Wallet & payouts', body: 'Track earnings and withdraw to your bank after Stripe payout setup.', navigate: () => nav('MainTabs', { screen: 'Wallet' }) },
+    { tabIndex: 4, title: 'Account', body: 'Manage your profile, notification settings, and replay this tour anytime.', navigate: () => nav('MainTabs', { screen: 'Account' }) },
     { tabIndex: null, title: "You're all set ✅", body: 'Submit your first lead to get going. Replay this tour anytime from Account.' },
   ],
 };

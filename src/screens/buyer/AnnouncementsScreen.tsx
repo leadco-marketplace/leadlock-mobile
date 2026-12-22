@@ -55,22 +55,18 @@ export function AnnouncementsScreen() {
     if (/^https?:\/\//.test(href)) { Linking.openURL(href).catch(() => {}); return; }
     const path = href.split('?')[0].replace(/\/+$/, '') || '/';
     try {
-      if (profile?.role === 'provider') {
-        if (path === '/submit-lead')                                navigation.navigate('SubmitLeadTab');
-        else if (path === '/my-submissions' || path === '/my-leads') navigation.navigate('SubmissionsTab', { screen: 'MySubmissions' });
-        else                                                        navigation.navigate('AccountTab'); // /account, /provider-settings, fallback
-      } else {
-        if (path === '/dashboard' || path === '/')                  navigation.navigate('BuyerTabs', { screen: 'LiveFeed' });
-        else if (path === '/my-leads')                              navigation.navigate('BuyerTabs', { screen: 'MyLeads' });
-        else if (path === '/dashboard/preferences')                 navigation.navigate('BuyerTabs', { screen: 'Alerts' });
-        else                                                        navigation.navigate('BuyerTabs', { screen: 'Account' }); // /account + fallback
-      }
+      if (path === '/submit-lead') navigation.navigate('SubmitLead');
+      else if (path === '/my-submissions') navigation.navigate('MySubmissions');
+      else if (path === '/dashboard' || path === '/' || path === '/my-leads') navigation.navigate('MainTabs', { screen: 'Buy' });
+      else if (path === '/dashboard/preferences') navigation.navigate('AlertSettings');
+      else if (path === '/add-funds' || path === '/account') navigation.navigate('MainTabs', { screen: path === '/add-funds' ? 'Wallet' : 'Account' });
+      else navigation.navigate('MainTabs', { screen: 'Account' });
     } catch { /* unknown target — no-op */ }
   }
 
   return (
     <ScreenShell title="Announcements" subtitle="Updates & offers from Nabbit" onRefresh={load} refreshing={loading}>
-      <TouchableOpacity onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate('AccountTab'))} style={styles.backBtn}>
+      <TouchableOpacity onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate('MainTabs', { screen: 'Account' }))} style={styles.backBtn}>
         <Text style={styles.backText}>‹  Back</Text>
       </TouchableOpacity>
 
