@@ -41,7 +41,6 @@ export function BuyNavPills({
       {!isGuest && (
         <View style={styles.row}>
           <GlowPill label="Call stats" onPress={() => navigation.navigate('CallStats')} />
-          <GlowPill label="Auto-buy" onPress={() => navigation.navigate('AutoBuy')} />
           {!profile?.can_sell && (
             <GlowPill label="Sell your leads" onPress={() => navigation.navigate('MainTabs', { screen: 'Sell' })} accent />
           )}

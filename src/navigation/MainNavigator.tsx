@@ -14,7 +14,6 @@ import { AnnouncementsScreen } from '@/screens/buyer/AnnouncementsScreen';
 import { HelpSupportScreen } from '@/screens/shared/HelpSupportScreen';
 import { AlertsScreen } from '@/screens/buyer/AlertsScreen';
 import { CallStatsScreen } from '@/screens/buyer/CallStatsScreen';
-import { AutoBuyScreen } from '@/screens/buyer/AutoBuyScreen';
 import { SubmitLeadScreen } from '@/screens/provider/SubmitLeadScreen';
 import { LeadChatScreen } from '@/screens/provider/LeadChatScreen';
 import { MySubmissionsScreen } from '@/screens/provider/MySubmissionsScreen';
@@ -95,7 +94,6 @@ export function MainNavigator() {
       <Stack.Screen name="HelpSupport" component={HelpSupportScreen} />
       <Stack.Screen name="AlertSettings" component={AlertsScreen} />
       <Stack.Screen name="CallStats" component={CallStatsScreen} />
-      <Stack.Screen name="AutoBuy" component={AutoBuyScreen} />
       <Stack.Screen name="SubmitLead" component={SubmitLeadScreen} />
       <Stack.Screen name="LeadChat" component={LeadChatScreen} />
       <Stack.Screen name="MySubmissions" component={MySubmissionsScreen} />

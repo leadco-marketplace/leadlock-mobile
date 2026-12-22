@@ -18,7 +18,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.leadco.marketplace",
-      "buildNumber": "80",
+      "buildNumber": "81",
       "infoPlist": {
         "UIBackgroundModes": [
           "remote-notification"
