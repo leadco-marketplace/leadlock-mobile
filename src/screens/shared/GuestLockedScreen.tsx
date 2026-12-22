@@ -85,7 +85,7 @@ const CONTENT: Record<TabKey, {
   },
 };
 
-export function GuestLockedScreen({ tab }: { tab: TabKey }) {
+export function GuestLockedScreen({ tab, headerExtra }: { tab: TabKey; headerExtra?: React.ReactNode }) {
   const { exitGuestToSignup, signOut } = useAuth();
   const { mode } = useTheme();
   const styles = useMemo(makeStyles, [mode]);
@@ -93,6 +93,7 @@ export function GuestLockedScreen({ tab }: { tab: TabKey }) {
 
   return (
     <ScreenShell title={c.title} scrollable={false}>
+      {headerExtra}
       <View style={styles.center}>
         <View style={styles.card}>
           <Text style={styles.emoji}>{c.emoji}</Text>

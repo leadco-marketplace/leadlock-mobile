@@ -11,7 +11,7 @@ import { CreditPill } from '@/components/CreditPill';
 import { Colors, FontSize, Spacing, Radius, Shadow } from '@/theme';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useAuth } from '@/contexts/AuthContext';
-import { BuyNavPills } from '@/components/BuyNavPills';
+import { BuyNavPills, type BuySegment } from '@/components/BuyNavPills';
 function formatPrice(cents: number) { return `$${(cents / 100).toFixed(2)}`; }
 
 
@@ -54,14 +54,15 @@ function PurchasedCard({ lead }: { lead: PurchasedLead }) {
 }
 
 export function MyLeadsScreen({
-  buyTab,
-  onBuyTab,
+  segment,
+  onSegment,
 }: {
-  buyTab?: 'feed' | 'mine';
-  onBuyTab?: (tab: 'feed' | 'mine') => void;
+  segment?: BuySegment;
+  onSegment?: (segment: BuySegment) => void;
 } = {}) {
   useTheme(); // re-render on theme change
   const { refreshProfile } = useAuth();
+  const navigation = useNavigation<any>();
   const route = useRoute<any>();
   const loadRef    = useRef<((silent?: boolean) => Promise<void>) | null>(null);
   // Anchor leads: every lead purchased in THIS session, kept visible even if a
@@ -181,7 +182,8 @@ export function MyLeadsScreen({
 
   if (loading) {
     return (
-      <ScreenShell scrollable={false}>
+      <ScreenShell title="My Leads" scrollable={false}>
+        {segment && onSegment ? <BuyNavPills segment={segment} onSegment={onSegment} /> : null}
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
           <ActivityIndicator color={Colors.orange} size="large" />
         </View>
@@ -196,7 +198,32 @@ export function MyLeadsScreen({
       rightElement={<CreditPill />}
       scrollable={false}
     >
-      {buyTab && onBuyTab ? <BuyNavPills tab={buyTab} onTab={onBuyTab} /> : null}
+      {segment && onSegment ? <BuyNavPills segment={segment} onSegment={onSegment} /> : null}
+      <TouchableOpacity
+        onPress={() => navigation.navigate('CallStats')}
+        activeOpacity={0.8}
+        accessibilityRole="button"
+        accessibilityLabel="Call stats"
+        style={{
+          backgroundColor: Colors.panel,
+          borderColor: Colors.borderOrange,
+          borderWidth: 2,
+          borderRadius: Radius.lg,
+          paddingHorizontal: Spacing.md,
+          paddingVertical: Spacing.sm,
+          ...Shadow.card,
+          shadowColor: Colors.glowColor,
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+        }}
+      >
+        <View>
+          <Text style={{ color: Colors.foreground, fontWeight: '800', fontSize: FontSize.sm }}>Call stats</Text>
+          <Text style={{ color: Colors.muted, fontSize: FontSize.xs, marginTop: 2 }}>How your purchased leads performed</Text>
+        </View>
+        <Text style={{ color: Colors.orange, fontWeight: '800' }}>›</Text>
+      </TouchableOpacity>
       {error && (
         <View style={styles.errorBanner}>
           <Text style={styles.errorText}>{error}</Text>

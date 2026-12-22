@@ -16,7 +16,7 @@ import { ensureStripe, walletPaySheetOptions } from '@/lib/stripePay';
 import { useStripe } from '@stripe/stripe-react-native';
 import * as Haptics from 'expo-haptics';
 import { SkeletonList } from '@/components/Skeleton';
-import { BuyNavPills } from '@/components/BuyNavPills';
+import { BuyNavPills, type BuySegment } from '@/components/BuyNavPills';
 import { LeadCard }      from '@/components/LeadCard';
 import { UnlockModal }   from '@/components/UnlockModal';
 import { ScreenShell }   from '@/components/ScreenShell';
@@ -45,11 +45,11 @@ function matchesPreferences(lead: Lead, prefs: Preference[]): boolean {
 }
 
 export function LiveFeedScreen({
-  buyTab,
-  onBuyTab,
+  segment,
+  onSegment,
 }: {
-  buyTab?: 'feed' | 'mine';
-  onBuyTab?: (tab: 'feed' | 'mine') => void;
+  segment?: BuySegment;
+  onSegment?: (segment: BuySegment) => void;
 } = {}) {
   const { profile, refreshProfile, isGuest, signOut, exitGuestToSignup } = useAuth();
   const { initPaymentSheet, presentPaymentSheet } = useStripe();
@@ -66,7 +66,8 @@ export function LiveFeedScreen({
   const [buyerLocation, setBuyerLocation] = useState<BuyerLocation>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [modalLead,     setModalLead]    = useState<Lead | null>(null);
-  const [showMyMatches, setShowMyMatches] = useState(true);
+  const [showMyMatchesLocal, setShowMyMatchesLocal] = useState(true);
+  const showMyMatches = segment ? segment === 'matches' : showMyMatchesLocal;
   const [preferences,   setPreferences]  = useState<Preference[]>([]);
   // Leads currently in the 4-second "just sold" hold: they keep their list
   // position (sorted as if still available) and render with the SOLD stamp.
@@ -546,31 +547,9 @@ export function LiveFeedScreen({
         </View>
       )}
 
-      {buyTab && onBuyTab ? <BuyNavPills tab={buyTab} onTab={onBuyTab} /> : null}
-
-      {/* ── My Matches / All Leads toggle ─────────────────────────── */}
-      {!isGuest && hasPreferences && (
-        <View style={[styles.toggleBar, { backgroundColor: Colors.panel, borderColor: Colors.borderOrange }]}>
-          <TouchableOpacity
-            style={[styles.toggleBtn, { backgroundColor: showMyMatches ? Colors.orange : 'transparent' }]}
-            onPress={() => setShowMyMatches(true)}
-            activeOpacity={0.8}
-          >
-            <Text style={[styles.toggleBtnText, { color: showMyMatches ? '#fff' : Colors.muted }]}>
-              🎯 My Matches{matchCount > 0 ? ` · ${matchCount}` : ''}
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.toggleBtn, { backgroundColor: !showMyMatches ? Colors.orange : 'transparent' }]}
-            onPress={() => setShowMyMatches(false)}
-            activeOpacity={0.8}
-          >
-            <Text style={[styles.toggleBtnText, { color: !showMyMatches ? '#fff' : Colors.muted }]}>
-              📋 All Leads
-            </Text>
-          </TouchableOpacity>
-        </View>
-      )}
+      {segment && onSegment ? (
+        <BuyNavPills segment={segment} onSegment={onSegment} matchCount={matchCount} />
+      ) : null}
 
       {/* ── Guest banner ───────────────────────────────────────────── */}
       {isGuest && (

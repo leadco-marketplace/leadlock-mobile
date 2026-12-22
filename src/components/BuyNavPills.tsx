@@ -1,73 +1,50 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
 import { Colors, FontSize, Radius, Spacing, Shadow } from '@/theme';
 import { useTheme } from '@/contexts/ThemeContext';
-import { useAuth } from '@/contexts/AuthContext';
+
+export type BuySegment = 'matches' | 'all' | 'mine';
 
 export function BuyNavPills({
-  tab,
-  onTab,
+  segment,
+  onSegment,
+  matchCount,
 }: {
-  tab: 'feed' | 'mine';
-  onTab: (tab: 'feed' | 'mine') => void;
+  segment: BuySegment;
+  onSegment: (segment: BuySegment) => void;
+  matchCount?: number;
 }) {
   useTheme();
-  const navigation = useNavigation<any>();
-  const { profile, isGuest } = useAuth();
+
+  const options: { key: BuySegment; label: string }[] = [
+    { key: 'matches', label: matchCount ? `My Matches · ${matchCount}` : 'My Matches' },
+    { key: 'all', label: 'All Leads' },
+    { key: 'mine', label: 'My Leads' },
+  ];
 
   return (
-    <View style={{ gap: Spacing.sm }}>
-      <View style={[styles.segment, { backgroundColor: Colors.panel, borderColor: Colors.borderOrange, shadowColor: Colors.glowColor }]}>
-        {([
-          ['feed', 'Live feed'],
-          ['mine', 'My leads'],
-        ] as const).map(([key, label]) => {
-          const active = tab === key;
-          return (
-            <TouchableOpacity
-              key={key}
-              onPress={() => onTab(key)}
-              style={[styles.segmentBtn, active && { backgroundColor: Colors.orange }]}
-              accessibilityRole="button"
-              accessibilityState={{ selected: active }}
-              accessibilityLabel={label}
+    <View style={[styles.segment, { backgroundColor: Colors.panel, borderColor: Colors.borderOrange, shadowColor: Colors.glowColor }]}>
+      {options.map((option) => {
+        const active = segment === option.key;
+        return (
+          <TouchableOpacity
+            key={option.key}
+            onPress={() => onSegment(option.key)}
+            style={[styles.segmentBtn, active && { backgroundColor: Colors.orange }]}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+            accessibilityLabel={option.label}
+          >
+            <Text
+              numberOfLines={1}
+              style={{ color: active ? '#fff' : Colors.muted, fontWeight: '800', fontSize: FontSize.xs }}
             >
-              <Text style={{ color: active ? '#fff' : Colors.muted, fontWeight: '800', fontSize: FontSize.sm }}>{label}</Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-      {!isGuest && (
-        <View style={styles.row}>
-          <GlowPill label="Call stats" onPress={() => navigation.navigate('CallStats')} />
-          {!profile?.can_sell && (
-            <GlowPill label="Sell your leads" onPress={() => navigation.navigate('MainTabs', { screen: 'Sell' })} accent />
-          )}
-        </View>
-      )}
+              {option.label}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
     </View>
-  );
-}
-
-function GlowPill({ label, onPress, accent }: { label: string; onPress: () => void; accent?: boolean }) {
-  return (
-    <TouchableOpacity
-      onPress={onPress}
-      activeOpacity={0.8}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      style={[
-        styles.pill,
-        {
-          backgroundColor: accent ? Colors.orange : Colors.panel,
-          borderColor: Colors.borderOrange,
-          shadowColor: Colors.glowColor,
-        },
-      ]}
-    >
-      <Text style={{ color: accent ? '#fff' : Colors.foreground, fontWeight: '800', fontSize: FontSize.xs }}>{label}</Text>
-    </TouchableOpacity>
   );
 }
 
@@ -83,15 +60,9 @@ const styles = StyleSheet.create({
   segmentBtn: {
     flex: 1,
     alignItems: 'center',
+    justifyContent: 'center',
     paddingVertical: Spacing.sm,
+    paddingHorizontal: 4,
     borderRadius: Radius.md,
-  },
-  row: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
-  pill: {
-    borderWidth: 2,
-    borderRadius: Radius.lg,
-    paddingHorizontal: Spacing.md,
-    paddingVertical: 10,
-    ...Shadow.card,
   },
 });

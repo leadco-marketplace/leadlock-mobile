@@ -4,12 +4,13 @@ import { MyLeadsScreen } from '@/screens/buyer/MyLeadsScreen';
 import { RoleEnableCard } from '@/components/RoleEnableCard';
 import { ScreenShell } from '@/components/ScreenShell';
 import { GuestLockedScreen } from '@/screens/shared/GuestLockedScreen';
+import { BuyNavPills, type BuySegment } from '@/components/BuyNavPills';
 import { useAuth } from '@/contexts/AuthContext';
 
 export function BuyHomeScreen() {
   const { profile, isGuest } = useAuth();
   const canBuy = isGuest || !!profile?.can_buy || profile?.role === 'buyer' || profile?.role === 'admin';
-  const [tab, setTab] = useState<'feed' | 'mine'>('feed');
+  const [segment, setSegment] = useState<BuySegment>(isGuest ? 'all' : 'matches');
 
   if (!canBuy) {
     return (
@@ -19,10 +20,22 @@ export function BuyHomeScreen() {
     );
   }
 
-  if (tab === 'mine') {
-    return isGuest
-      ? <GuestLockedScreen tab="myleads" />
-      : <MyLeadsScreen buyTab={tab} onBuyTab={setTab} />;
+  if (segment === 'mine') {
+    if (isGuest) {
+      return (
+        <GuestLockedScreen
+          tab="myleads"
+          headerExtra={<BuyNavPills segment={segment} onSegment={setSegment} />}
+        />
+      );
+    }
+    return <MyLeadsScreen segment={segment} onSegment={setSegment} />;
   }
-  return <LiveFeedScreen buyTab={tab} onBuyTab={setTab} />;
+
+  return (
+    <LiveFeedScreen
+      segment={segment}
+      onSegment={setSegment}
+    />
+  );
 }
