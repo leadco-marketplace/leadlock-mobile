@@ -6,8 +6,13 @@
  *   POST      /api/provider/sms/enable
  *   GET/POST  /api/provider/services   (cookie-only today)
  *   GET       /api/provider/hot-areas  (cookie-only today)
- *   GET       /api/provider/api-keys   (cookie-only today)
+ *   GET       /api/provider/api-keys
+ *   GET       /api/provider/landing-pages
  *   GET       /api/provider/leads
+ *
+ * On backend `cursor/mobile-standalone-pay-aacd` these GET routes use
+ * getMobileUser (Bearer). If a deploy is still cookie-only, callers surface
+ * the 401 instead of inventing keys or pages.
  */
 import { request, requestOptional } from './client';
 
@@ -31,6 +36,28 @@ export type ProviderSmsState = {
 
 export type ProviderService = { category: string; area_ids: string[] };
 
+export type ProviderApiKey = {
+  id: string;
+  label: string;
+  key_prefix: string;
+  category: string;
+  default_price_cents?: number;
+  auto_publish?: boolean;
+  created_at?: string;
+  last_used_at?: string | null;
+  service_areas?: { name?: string } | null;
+};
+
+export type ProviderLandingPage = {
+  id: string;
+  slug: string;
+  business_name: string;
+  headline?: string | null;
+  active?: boolean;
+  view_count?: number;
+  created_at?: string;
+};
+
 export const sellerApi = {
   sms: () => request<ProviderSmsState>('/api/provider/sms'),
   enableSms: () => request<{ channel: SmsChannel; charged_cents?: number; free_until?: string }>(
@@ -48,7 +75,8 @@ export const sellerApi = {
     }),
 
   hotAreas: () => requestOptional<any>('/api/provider/hot-areas'),
-  apiKeys: () => requestOptional<any>('/api/provider/api-keys'),
+  apiKeys: () => request<{ keys: ProviderApiKey[] }>('/api/provider/api-keys'),
+  landingPages: () => request<{ pages: ProviderLandingPage[] }>('/api/provider/landing-pages'),
 
   completeOnboarding: (body: {
     firstName: string;

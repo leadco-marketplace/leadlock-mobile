@@ -4,6 +4,7 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { ScreenShell } from '@/components/ScreenShell';
 import { RoleEnableCard } from '@/components/RoleEnableCard';
 import { SkeletonList } from '@/components/Skeleton';
+import { SalesDonut, categorySalesFromLeads, type CategorySale } from '@/components/SalesDonut';
 import { useAuth } from '@/contexts/AuthContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import { providerApi } from '@/lib/api';
@@ -23,7 +24,7 @@ export function SellHomeScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [earnings, setEarnings] = useState(0);
   const [sold, setSold] = useState(0);
-  const [live, setLive] = useState(0);
+  const [categoryStats, setCategoryStats] = useState<CategorySale[]>([]);
   const [smsNumber, setSmsNumber] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -35,7 +36,7 @@ export function SellHomeScreen() {
       ]);
       setEarnings(subs.totalEarningsCents ?? 0);
       setSold(subs.soldCount ?? 0);
-      setLive(subs.liveCount ?? 0);
+      setCategoryStats(categorySalesFromLeads(subs.leads ?? []));
       setSmsNumber(sms?.channel?.phone_number ?? null);
     } catch {
       /* keep last known values */
@@ -58,60 +59,54 @@ export function SellHomeScreen() {
   return (
     <ScreenShell
       title="Sell"
-      subtitle="Submit leads, track sales, get paid"
+      subtitle="Your seller tools"
       onRefresh={() => { setRefreshing(true); load(); }}
       refreshing={refreshing}
     >
       {loading ? <SkeletonList count={3} /> : (
         <>
-          <View style={styles.stats}>
-            <Stat label="Earnings" value={money(earnings)} />
-            <Stat label="Sold" value={String(sold)} />
-            <Stat label="Live" value={String(live)} />
-          </View>
+          <TouchableOpacity
+            onPress={() => navigation.navigate('MySubmissions')}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel="My Submissions"
+          >
+            <SalesDonut stats={categoryStats} totalCents={earnings} soldCount={sold} />
+          </TouchableOpacity>
 
           <HubRow
-            title="Submit a lead"
-            subtitle="Fill the form with the customer's job details"
-            onPress={() => navigation.navigate('SubmitLead')}
+            title="My Submissions"
+            subtitle={`${sold} sold · ${money(earnings)} earned`}
+            onPress={() => navigation.navigate('MySubmissions')}
           />
           <HubRow
-            title="Chat to submit"
+            title="My Categories & Areas"
+            subtitle="Trades and cities you cover"
+            onPress={() => navigation.navigate('ProviderAreas')}
+          />
+          <HubRow
+            title="Chat Submit"
             subtitle="Describe the job and Nabbit writes the lead"
             onPress={() => navigation.navigate('LeadChat')}
           />
           <HubRow
-            title="Text / SMS to Submit"
+            title="Text-to-Submit"
             subtitle={smsNumber ? `Your number: ${smsNumber}` : 'Get a dedicated number and text leads in'}
             onPress={() => navigation.navigate('TextToSubmit')}
           />
           <HubRow
-            title="My submissions"
-            subtitle="Edit, resubmit, and follow each lead"
-            onPress={() => navigation.navigate('MySubmissions')}
+            title="API & Widget"
+            subtitle="Masked keys, embed snippet, and landing pages"
+            onPress={() => navigation.navigate('ApiWidget')}
           />
           <HubRow
-            title="Trades and areas"
-            subtitle="Choose the categories and cities you cover"
-            onPress={() => navigation.navigate('ProviderAreas')}
-          />
-          <HubRow
-            title="Payouts"
-            subtitle="Connect Stripe and withdraw earnings"
-            onPress={() => navigation.navigate('Payout')}
+            title="Announcements"
+            subtitle="Updates and offers from Nabbit"
+            onPress={() => navigation.navigate('Announcements')}
           />
         </>
       )}
     </ScreenShell>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={[styles.stat, { backgroundColor: Colors.panel, borderColor: Colors.borderOrange }]}>
-      <Text style={{ color: Colors.muted, fontSize: FontSize.xs, fontWeight: '700' }}>{label.toUpperCase()}</Text>
-      <Text style={{ color: Colors.foreground, fontSize: FontSize.md, fontWeight: '800' }}>{value}</Text>
-    </View>
   );
 }
 
@@ -134,8 +129,6 @@ function HubRow({ title, subtitle, onPress }: { title: string; subtitle: string;
 }
 
 const styles = StyleSheet.create({
-  stats: { flexDirection: 'row', gap: Spacing.sm },
-  stat: { flex: 1, borderWidth: 1, borderRadius: Radius.lg, padding: Spacing.sm, gap: 4 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

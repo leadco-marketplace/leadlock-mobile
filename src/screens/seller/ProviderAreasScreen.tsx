@@ -75,7 +75,7 @@ export function ProviderAreasScreen() {
   }
 
   return (
-    <ScreenShell title="Trades & areas" subtitle="Where you sell leads" onRefresh={load} refreshing={loading}>
+    <ScreenShell title="My Categories & Areas" subtitle="Where you sell leads" onRefresh={load} refreshing={loading}>
       {loading ? <SkeletonList /> : (
         <>
           {error ? <Text style={{ color: Colors.warn }}>{error}</Text> : null}

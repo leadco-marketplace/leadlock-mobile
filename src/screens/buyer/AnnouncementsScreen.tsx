@@ -57,6 +57,11 @@ export function AnnouncementsScreen() {
     try {
       if (path === '/submit-lead') navigation.navigate('SubmitLead');
       else if (path === '/my-submissions') navigation.navigate('MySubmissions');
+      else if (path === '/provider-api') navigation.navigate('ApiWidget');
+      else if (path === '/provider-settings' || path === '/provider-areas') navigation.navigate('ProviderAreas');
+      else if (path === '/submit-chat') navigation.navigate('LeadChat');
+      else if (path === '/text-to-submit') navigation.navigate('TextToSubmit');
+      else if (path === '/announcements') navigation.navigate('Announcements');
       else if (path === '/dashboard' || path === '/' || path === '/my-leads') navigation.navigate('MainTabs', { screen: 'Buy' });
       else if (path === '/dashboard/preferences') navigation.navigate('AlertSettings');
       else if (path === '/add-funds' || path === '/account') navigation.navigate('MainTabs', { screen: path === '/add-funds' ? 'Wallet' : 'Account' });

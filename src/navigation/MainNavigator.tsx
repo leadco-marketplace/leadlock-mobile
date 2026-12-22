@@ -23,6 +23,7 @@ import { ReachChatScreen } from '@/screens/provider/ReachChatScreen';
 import { TextToSubmitScreen } from '@/screens/seller/TextToSubmitScreen';
 import { PayoutScreen } from '@/screens/seller/PayoutScreen';
 import { ProviderAreasScreen } from '@/screens/seller/ProviderAreasScreen';
+import { ApiWidgetScreen } from '@/screens/seller/ApiWidgetScreen';
 import { SavedCardsScreen } from '@/screens/wallet/SavedCardsScreen';
 import { GuestLockedScreen } from '@/screens/shared/GuestLockedScreen';
 import { useAuth } from '@/contexts/AuthContext';
@@ -103,6 +104,7 @@ export function MainNavigator() {
       <Stack.Screen name="TextToSubmit" component={TextToSubmitScreen} />
       <Stack.Screen name="Payout" component={PayoutScreen} />
       <Stack.Screen name="ProviderAreas" component={ProviderAreasScreen} />
+      <Stack.Screen name="ApiWidget" component={ApiWidgetScreen} />
       <Stack.Screen name="SavedCards" component={SavedCardsScreen} />
     </Stack.Navigator>
   );

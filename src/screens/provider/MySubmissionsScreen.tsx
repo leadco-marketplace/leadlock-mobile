@@ -8,6 +8,7 @@ import { Input }   from '@/components/Input';
 import { TouchableOpacity } from 'react-native';
 import { Colors, FontSize, Spacing, Radius, Shadow } from '@/theme';
 import { useTheme } from '@/contexts/ThemeContext';
+import { SalesDonut, categorySalesFromLeads } from '@/components/SalesDonut';
 
 function formatPrice(cents: number) { return `$${(cents / 100).toFixed(2)}`; }
 
@@ -549,6 +550,22 @@ export function MySubmissionsScreen({ navigation }: any) {
         {/* Lead list */}
         <FlatList
           data={leads}
+          ListHeaderComponent={
+            <View style={{ gap: Spacing.sm, marginBottom: Spacing.sm }}>
+              <SalesDonut
+                stats={categorySalesFromLeads(leads)}
+                totalCents={earnings}
+                soldCount={soldCount}
+              />
+              <TouchableOpacity
+                onPress={() => navigation.navigate('Payout')}
+                accessibilityRole="button"
+                accessibilityLabel="Payouts"
+              >
+                <Text style={{ color: Colors.orange, fontWeight: '700' }}>Payouts and withdraw →</Text>
+              </TouchableOpacity>
+            </View>
+          }
           keyExtractor={(l) => l.id}
           renderItem={({ item }) => (
             <SubmissionCard
