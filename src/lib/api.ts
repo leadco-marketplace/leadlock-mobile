@@ -345,6 +345,8 @@ export type Profile = {
   role: 'buyer' | 'provider' | 'admin';
   full_name: string | null;
   phone: string | null;
+  phone_verified?: boolean;
+  phoneVerified?: boolean;
   onboarding_complete: boolean;
   /** Dual-role capabilities. Single-role accounts have exactly one true. */
   can_buy?: boolean;

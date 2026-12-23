@@ -9,6 +9,7 @@ import { friendlyError } from '@/lib/friendlyError';
 import { ScreenShell } from '@/components/ScreenShell';
 import { Colors, FontSize, Spacing, Radius, Shadow } from '@/theme';
 import { useTheme } from '@/contexts/ThemeContext';
+import { useAuth } from '@/contexts/AuthContext';
 import Constants from 'expo-constants';
 import { Audio } from 'expo-av';
 import { supabase } from '@/lib/supabase';
@@ -48,6 +49,20 @@ interface PinData {
   pin: string;
   expiresAt: string;
   pinId: string;
+  /** Server flag. true = call the pool number from the profile phone, no extension. */
+  pinFree?: boolean;
+  expired?: boolean;
+  message?: string | null;
+}
+
+function maskPhone(phone: string): string {
+  const d = phone.replace(/\D/g, '');
+  const last4 = d.slice(-4) || '••••';
+  return `(xxx) xxx-${last4}`;
+}
+
+function isPinFree(data: PinData | null): boolean {
+  return data?.pinFree === true;
 }
 
 async function authHeaders(): Promise<Record<string, string>> {
@@ -60,9 +75,13 @@ async function authHeaders(): Promise<Record<string, string>> {
 
 function CallPanel({ purchaseId, hasAlt }: { purchaseId: string; hasAlt?: boolean }) {
   useTheme(); // re-render on theme change so inline Colors.* picks up new values
+  const { profile } = useAuth();
+  const navigation = useNavigation<any>();
   const [pinData, setPinData] = useState<PinData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error,   setError]   = useState<string | null>(null);
+  const [expiredMessage, setExpiredMessage] = useState<string | null>(null);
+  const [phoneIssue, setPhoneIssue] = useState<string | null>(null);
   const [which,   setWhich]   = useState<'primary' | 'alt'>('primary');
   const [sheetOpen, setSheetOpen] = useState(false);
   const [copied,    setCopied]    = useState(false);
@@ -73,6 +92,8 @@ function CallPanel({ purchaseId, hasAlt }: { purchaseId: string; hasAlt?: boolea
   async function fetchPin(forceNew = false, target: 'primary' | 'alt' = which) {
     setLoading(true);
     setError(null);
+    setExpiredMessage(null);
+    setPhoneIssue(null);
     try {
       const headers = await authHeaders();
       const res  = await fetch(`${BASE}/api/call/prepare`, {
@@ -83,14 +104,31 @@ function CallPanel({ purchaseId, hasAlt }: { purchaseId: string; hasAlt?: boolea
       if (!res.ok) {
         const { noteAccountHoldResponse } = await import('@/lib/accountHold');
         noteAccountHoldResponse(res.status, typeof body?.error === 'string' ? body.error : null);
-        const err = new Error(body.error ?? 'Failed to load extension') as Error & { code?: string };
-        err.code = typeof body?.error === 'string' ? body.error : `http_${res.status}`;
+        const code = typeof body?.error === 'string' ? body.error : `http_${res.status}`;
+        const serverText = body?.message ?? body?.detail ?? null;
+        if (code === 'assignment_expired' || code === 'expired' || code === 'lead_expired' || body?.expired) {
+          setExpiredMessage(serverText || 'This lead’s calling window has ended.');
+          return;
+        }
+        if (code === 'phone_unverified' || code === 'phone_not_verified' || code === 'no_buyer_phone') {
+          setPhoneIssue(serverText || 'Add and verify the phone number on your account before calling.');
+          return;
+        }
+        const err = new Error(serverText || code || 'Failed to load call number') as Error & { code?: string };
+        err.code = code;
         throw err;
       }
-      setPinData(body as PinData);
+      const data = body as PinData;
+      const expiredAt = data.expiresAt ? Date.parse(data.expiresAt) : NaN;
+      if (data.expired || (!Number.isNaN(expiredAt) && expiredAt < Date.now())) {
+        setExpiredMessage(data.message || 'This lead’s calling window has ended.');
+        setPinData(null);
+        return;
+      }
+      setPinData(data);
     } catch (e: any) {
       reportClientEvent({ errorCode: e?.code || e?.message || 'call_prepare_failed', step: 'call_prepare', screen: 'LeadDetail' });
-      setError(e.message ?? 'Could not load call extension');
+      setError(e.message ?? 'Could not load call number');
     } finally {
       setLoading(false);
     }
@@ -102,7 +140,7 @@ function CallPanel({ purchaseId, hasAlt }: { purchaseId: string; hasAlt?: boolea
     return (
       <View style={[callStyles.box, { backgroundColor: Colors.panel2 }]}>
         <ActivityIndicator color={Colors.accent} size="small" />
-        <Text style={[callStyles.loadingText, { color: Colors.muted }]}>Loading your extension…</Text>
+        <Text style={[callStyles.loadingText, { color: Colors.muted }]}>Loading your call number…</Text>
       </View>
     );
   }
@@ -133,7 +171,77 @@ function CallPanel({ purchaseId, hasAlt }: { purchaseId: string; hasAlt?: boolea
     );
   }
 
+  if (expiredMessage) {
+    return (
+      <View style={[callStyles.box, { backgroundColor: Colors.panel2 }]}>
+        <Text style={[callStyles.sectionLabel, { color: Colors.warn ?? '#b45309' }]}>📞  Calling window ended</Text>
+        <Text style={[callStyles.hint, { color: Colors.muted }]}>{expiredMessage}</Text>
+      </View>
+    );
+  }
+
   if (!pinData) return null;
+
+  const pinFree = isPinFree(pinData);
+  const buyerPhone = profile?.phone?.trim() || '';
+  const phoneUnverified = profile?.phone_verified === false || profile?.phoneVerified === false;
+
+  if (pinFree && (!buyerPhone || phoneUnverified || phoneIssue)) {
+    return (
+      <View style={[callStyles.box, { backgroundColor: Colors.panel2 }]}>
+        <Text style={[callStyles.sectionLabel, { color: Colors.warn ?? '#b45309' }]}>📞  Verify your phone</Text>
+        <Text style={[callStyles.hint, { color: Colors.muted }]}>
+          {phoneIssue || (!buyerPhone
+            ? 'Add and verify the phone number on your account so we can connect your call.'
+            : 'Verify the phone number on your account so we can connect your call.')}
+        </Text>
+        <TouchableOpacity onPress={() => navigation.navigate('MainTabs', { screen: 'Account' })} style={callStyles.retryBtn}>
+          <Text style={callStyles.retryText}>Add or verify phone</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  if (pinFree) {
+    return (
+      <View style={[callStyles.box, { backgroundColor: Colors.panel2 }]}>
+        <Text style={[callStyles.sectionLabel, { color: Colors.accent }]}>📞  CALL CUSTOMER</Text>
+        {hasAlt && (
+          <View style={{ flexDirection: 'row', gap: 6, marginBottom: 10 }}>
+            {(['primary', 'alt'] as const).map(w => (
+              <TouchableOpacity
+                key={w}
+                onPress={() => { if (w !== which) setWhich(w); }}
+                style={{
+                  paddingVertical: 6, paddingHorizontal: 12, borderRadius: 8,
+                  backgroundColor: which === w ? Colors.accent : 'transparent',
+                  borderWidth: 1, borderColor: which === w ? Colors.accent : Colors.border,
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '700', color: which === w ? '#fff' : Colors.muted }}>
+                  {w === 'primary' ? 'Primary' : 'Alternate'}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+        <Text style={[callStyles.pinLabel, { color: Colors.muted }]}>NUMBER TO CALL</Text>
+        <Text style={[callStyles.dialIn, { color: Colors.foreground }]}>{formatPhone(pinData.dialIn)}</Text>
+        <TouchableOpacity
+          style={callStyles.callBtn}
+          onPress={() => { Linking.openURL(`tel:${pinData.dialIn}`).catch(() => {}); }}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel="Call Customer Now"
+        >
+          <Text style={callStyles.callBtnText}>📞  Call Customer Now</Text>
+        </TouchableOpacity>
+        <Text style={[callStyles.hint, { color: Colors.muted }]}>
+          Call from your registered phone {maskPhone(buyerPhone)} so we can connect you.
+        </Text>
+      </View>
+    );
+  }
 
   return (
     <View style={[callStyles.box, { backgroundColor: Colors.panel2 }]}>
