@@ -166,7 +166,7 @@ export function ProviderAreasScreen() {
               ))}
             </View>
             {!catQuery.trim() ? (
-              <Text style={{ color: Colors.muted, fontSize: FontSize.sm }}>
+              <Text style={{ color: Colors.foreground, fontWeight: '800', marginTop: Spacing.sm }}>
                 Don't see yours? Search any of 80+ categories above.
               </Text>
             ) : visible.length === 0 ? (
