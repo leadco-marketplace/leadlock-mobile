@@ -37,6 +37,9 @@ export type BonusOffer = {
   body?: string;
   bonusCents: number;
   minDepositCents?: number;
+  percent?: number;
+  capCents?: number | null;
+  endsAt?: string | null;
 };
 
 export type WalletHistoryItem = {
@@ -67,6 +70,7 @@ export type SavedCard = {
   last4?: string;
   expMonth?: number;
   expYear?: number;
+  isDefault?: boolean;
 };
 
 export type ProviderEarnings = {
@@ -86,6 +90,7 @@ function mapCard(raw: any): SavedCard {
     last4: raw.last4 ?? raw.card?.last4,
     expMonth: raw.expMonth ?? raw.exp_month ?? raw.card?.exp_month,
     expYear: raw.expYear ?? raw.exp_year ?? raw.card?.exp_year,
+    isDefault: !!(raw.isDefault ?? raw.is_default ?? raw.default),
   };
 }
 
@@ -93,14 +98,19 @@ function asBonusOffer(raw: any): BonusOffer | null {
   if (!raw || raw.enabled === false) return null;
   const example = Array.isArray(raw.examples) ? raw.examples[0] : null;
   const bonusCents = Number(example?.bonus_cents ?? raw.bonusCents ?? 0);
-  if (!raw.enabled && bonusCents <= 0) return null;
-  if (!example && bonusCents <= 0 && !(raw.tiers?.length)) return null;
+  const percent = Number(raw.percent ?? raw.bonusPercent ?? raw.bonus_percent ?? 0);
+  const endsAt = raw.endsAt ?? raw.expiresAt ?? raw.ends_at ?? raw.endDate ?? raw.end_date ?? null;
+  if (!raw.enabled && bonusCents <= 0 && !(percent > 0)) return null;
+  if (!example && bonusCents <= 0 && !(raw.tiers?.length) && !(percent > 0)) return null;
   return {
-    enabled: true,
+    enabled: raw.enabled !== false,
     title: 'Deposit and get a bonus',
     body: example?.label ?? raw.body,
     bonusCents: bonusCents || Number(raw.tiers?.[0]?.bonus_cents ?? 0),
     minDepositCents: example?.deposit_cents ?? raw.tiers?.[0]?.min_amount_cents,
+    percent: percent > 0 ? percent : undefined,
+    capCents: raw.capCents ?? raw.cap_cents ?? null,
+    endsAt: typeof endsAt === 'string' ? endsAt : null,
   };
 }
 
@@ -176,6 +186,12 @@ export const walletApi = {
   deletePaymentMethod: (pmId: string) =>
     request<{ ok?: boolean }>(`/api/stripe/payment-methods/${encodeURIComponent(pmId)}`, { method: 'DELETE' }),
 
+  setDefaultPaymentMethod: (pmId: string) =>
+    requestOptional<{ ok?: boolean }>(`/api/stripe/payment-methods/${encodeURIComponent(pmId)}/default`, {
+      method: 'POST',
+      body: '{}',
+    }),
+
   async bonusOffer(): Promise<BonusOffer | null> {
     const dedicated = await requestOptional<any>('/api/wallet/deposit-offer');
     return asBonusOffer(dedicated);
@@ -186,9 +202,11 @@ export const walletApi = {
     const earnings = await walletApi.earnings();
     if (remote && remote.balanceCents != null) {
       return {
-        balanceCents: Number(remote.balanceCents ?? 0),
-        bonusCents: Number(remote.bonusBalanceCents ?? 0),
-        refundableCents: Number(remote.refundableCents ?? 0),
+        balanceCents: Number(remote.balanceCents ?? remote.spendableCents ?? 0),
+        bonusCents: Number(remote.bonusBalanceCents ?? remote.bonusCents ?? 0),
+        refundableCents: remote.refundableCents != null
+          ? Number(remote.refundableCents)
+          : Math.max(0, Number(remote.balanceCents ?? 0) - Number(remote.bonusBalanceCents ?? remote.bonusCents ?? 0)),
         earningsCents: Number(earnings?.availableCents ?? 0),
         heldEarningsCents: Number(earnings?.heldCents ?? 0),
         history: historyFromSummary(remote),

@@ -64,12 +64,12 @@ const CONTENT: Record<TabKey, {
   inbox: {
     emoji:    '🔔',
     title:    'Inbox',
-    headline: 'Never miss a matching lead',
-    desc:     'Alerts and announcements land here:',
+    headline: 'Buyer messages about your leads',
+    desc:     'When a buyer cannot reach a customer, the conversation lands here:',
     bullets:  [
-      'Push, email, and SMS lead alerts',
-      'Announcements and bonus offers',
-      'Buyer messages after a sale',
+      'No answer, wrong number, or needs help',
+      'Grouped by the lead you submitted',
+      'Reply with one tap',
     ],
   },
   sell: {

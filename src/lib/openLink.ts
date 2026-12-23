@@ -1,4 +1,5 @@
-import { Linking, Alert } from 'react-native';
+import { Linking } from 'react-native';
+import { nabbitAlert } from '@/components/NabbitModal';
 
 /**
  * Open an external URL safely.
@@ -14,6 +15,6 @@ export async function openExternal(url: string): Promise<void> {
   try {
     await Linking.openURL(url);
   } catch {
-    Alert.alert('Couldn’t open the link', url);
+    nabbitAlert('Couldn’t open the link', url);
   }
 }

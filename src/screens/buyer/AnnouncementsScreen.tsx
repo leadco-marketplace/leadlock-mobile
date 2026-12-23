@@ -1,11 +1,13 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { View, Text, StyleSheet, Image, TouchableOpacity, Alert, Linking } from 'react-native';
+import { View, Text, StyleSheet, Image, TouchableOpacity, Linking } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { ScreenShell } from '@/components/ScreenShell';
 import { Colors, FontSize, Spacing, Radius } from '@/theme';
 import { useTheme } from '@/contexts/ThemeContext';
 import { broadcastsApi, Announcement } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
+import { nabbitAlert } from '@/components/NabbitModal';
+import { friendlyMessage } from '@/lib/friendlyError';
 
 /**
  * Announcements — the in-app inbox for admin broadcasts. Designed cards
@@ -39,8 +41,8 @@ export function AnnouncementsScreen() {
     setClaiming(it.broadcast_id);
     try {
       const d = await broadcastsApi.claim(it.broadcast_id);
-      if (d.error) { Alert.alert('Could not claim', d.error); return; }
-      Alert.alert(d.already ? 'Already claimed' : 'Credit added',
+      if (d.error) { nabbitAlert('Could not claim', friendlyMessage(d.error)); return; }
+      nabbitAlert(d.already ? 'Already claimed' : 'Credit added',
         d.already ? 'You already claimed this credit.' : `$${((d.credited_cents ?? 0) / 100).toFixed(2)} was added to your wallet.`);
       setItems(prev => prev.map(x => x.broadcast_id === it.broadcast_id ? { ...x, promo_claimed: true } : x));
     } finally { setClaiming(null); }
@@ -70,11 +72,7 @@ export function AnnouncementsScreen() {
   }
 
   return (
-    <ScreenShell title="Announcements" subtitle="Updates & offers from Nabbit" onRefresh={load} refreshing={loading} hideBack>
-      <TouchableOpacity onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate('MainTabs', { screen: 'Account' }))} style={styles.backBtn}>
-        <Text style={styles.backText}>‹  Back</Text>
-      </TouchableOpacity>
-
+    <ScreenShell title="Announcements" subtitle="Updates & offers from Nabbit" onRefresh={load} refreshing={loading}>
       {items.length === 0 && !loading ? (
         <View style={styles.empty}><Text style={styles.emptyText}>No announcements yet.</Text></View>
       ) : (

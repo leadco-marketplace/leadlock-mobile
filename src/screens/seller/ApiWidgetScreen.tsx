@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { View, Text, TouchableOpacity, Share, Alert } from 'react-native';
+import { View, Text, TouchableOpacity, Share } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useFocusEffect } from '@react-navigation/native';
 import { ScreenShell } from '@/components/ScreenShell';
@@ -12,6 +12,7 @@ import { openExternal } from '@/lib/openLink';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Colors, FontSize, Spacing, Radius } from '@/theme';
 import { ApiError } from '@/api/client';
+import { nabbitAlert } from '@/components/NabbitModal';
 
 function maskKey(prefix: string) {
   return `${prefix}••••••••••••••••••••••`;
@@ -61,7 +62,7 @@ export function ApiWidgetScreen() {
 
   async function copy(label: string, value: string) {
     await Clipboard.setStringAsync(value);
-    Alert.alert('Copied', `${label} is on the clipboard.`);
+    nabbitAlert('Copied', `${label} is on the clipboard.`);
   }
 
   const primary = keys[0];

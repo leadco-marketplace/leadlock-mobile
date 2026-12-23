@@ -1,13 +1,15 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { View, Text, TouchableOpacity, TextInput, Alert } from 'react-native';
+import { View, Text, TouchableOpacity, TextInput } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { ScreenShell } from '@/components/ScreenShell';
 import { Button } from '@/components/Button';
 import { SkeletonList } from '@/components/Skeleton';
-import { categoriesApi, areasApi, type ServiceCategory, type ServiceArea } from '@/lib/api';
+import { nabbitAlert } from '@/components/NabbitModal';
+import { categoriesApi, areasApi, leadsApi, type ServiceCategory, type ServiceArea } from '@/lib/api';
 import { sellerApi, type ProviderService } from '@/api/seller';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Colors, FontSize, Spacing, Radius } from '@/theme';
+import { friendlyMessage } from '@/lib/friendlyError';
 
 export function ProviderAreasScreen() {
   useTheme();
@@ -15,6 +17,8 @@ export function ProviderAreasScreen() {
   const [saving, setSaving] = useState(false);
   const [categories, setCategories] = useState<ServiceCategory[]>([]);
   const [services, setServices] = useState<ProviderService[]>([]);
+  const [volume, setVolume] = useState<Record<string, number>>({});
+  const [catQuery, setCatQuery] = useState('');
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<ServiceArea[]>([]);
   const [activeCat, setActiveCat] = useState<string | null>(null);
@@ -22,15 +26,22 @@ export function ProviderAreasScreen() {
 
   const load = useCallback(async () => {
     try {
-      const [cats, svcs] = await Promise.all([
+      const [cats, svcs, leads] = await Promise.all([
         categoriesApi.getAll(),
         sellerApi.services(),
+        leadsApi.getLive().catch(() => []),
       ]);
+      const counts: Record<string, number> = {};
+      for (const lead of leads ?? []) {
+        const name = lead.service_category;
+        if (name) counts[name] = (counts[name] ?? 0) + 1;
+      }
       setCategories(cats);
       setServices(svcs ?? []);
+      setVolume(counts);
       setError(svcs ? null : 'Trades and areas will sync when the seller services API accepts the app session.');
     } catch (e: any) {
-      setError(e?.message ?? 'Could not load trades.');
+      setError(friendlyMessage(e, 'Could not load trades.'));
     } finally {
       setLoading(false);
     }
@@ -39,6 +50,23 @@ export function ProviderAreasScreen() {
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const selectedNames = useMemo(() => new Set(services.map((s) => s.category)), [services]);
+
+  const selectedCats = useMemo(
+    () => categories.filter((c) => selectedNames.has(c.name)),
+    [categories, selectedNames],
+  );
+
+  const topCats = useMemo(() => {
+    return [...categories]
+      .sort((a, b) => (volume[b.name] ?? 0) - (volume[a.name] ?? 0) || a.name.localeCompare(b.name))
+      .slice(0, 10);
+  }, [categories, volume]);
+
+  const searchCats = useMemo(() => {
+    const q = catQuery.trim().toLowerCase();
+    if (!q) return [];
+    return categories.filter((c) => c.name.toLowerCase().includes(q) || (c.group_name ?? '').toLowerCase().includes(q));
+  }, [categories, catQuery]);
 
   function toggleCat(name: string) {
     setActiveCat(name);
@@ -66,36 +94,82 @@ export function ProviderAreasScreen() {
     setSaving(true);
     try {
       await sellerApi.saveServices(services);
-      Alert.alert('Saved', 'Your trades and areas are updated.');
+      nabbitAlert('Saved', 'Your trades and areas are updated.');
     } catch (e: any) {
-      Alert.alert('Could not save', e?.message ?? 'Please try again.');
+      nabbitAlert('Could not save', friendlyMessage(e));
     } finally {
       setSaving(false);
     }
   }
+
+  function Chip({ name }: { name: string }) {
+    const on = selectedNames.has(name);
+    return (
+      <TouchableOpacity
+        onPress={() => toggleCat(name)}
+        style={{
+          borderWidth: on ? 2 : 1,
+          borderColor: on ? Colors.orange : Colors.border2,
+          backgroundColor: on ? Colors.glowBg : Colors.panel,
+          borderRadius: Radius.full,
+          paddingHorizontal: 12,
+          paddingVertical: 8,
+        }}
+        accessibilityRole="button"
+        accessibilityState={{ selected: on }}
+        accessibilityLabel={`${name}${on ? ', selected' : ''}`}
+      >
+        <Text style={{ color: on ? Colors.orange : Colors.muted, fontSize: FontSize.xs, fontWeight: '800' }}>
+          {on ? '✓ ' : ''}{name}
+        </Text>
+      </TouchableOpacity>
+    );
+  }
+
+  const visible = catQuery.trim() ? searchCats : topCats;
 
   return (
     <ScreenShell title="My Categories & Areas" subtitle="Where you sell leads" onRefresh={load} refreshing={loading}>
       {loading ? <SkeletonList /> : (
         <>
           {error ? <Text style={{ color: Colors.warn }}>{error}</Text> : null}
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {categories.map((c) => {
-              const on = selectedNames.has(c.name);
-              return (
-                <TouchableOpacity
-                  key={c.id}
-                  onPress={() => toggleCat(c.name)}
-                  style={{ borderWidth: 1, borderColor: on ? Colors.orange : Colors.border2, backgroundColor: on ? Colors.glowBg : Colors.panel, borderRadius: Radius.full, paddingHorizontal: 10, paddingVertical: 6 }}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: on }}
-                >
-                  <Text style={{ color: on ? Colors.orange : Colors.muted, fontSize: FontSize.xs, fontWeight: '700' }}>{c.name}</Text>
-                </TouchableOpacity>
-              );
-            })}
+          <TextInput
+            value={catQuery}
+            onChangeText={setCatQuery}
+            placeholder="Search categories"
+            placeholderTextColor={Colors.placeholder}
+            accessibilityLabel="Search categories"
+            style={{ borderWidth: 1, borderColor: Colors.border2, borderRadius: Radius.md, padding: Spacing.md, color: Colors.foreground, backgroundColor: Colors.panel }}
+          />
+
+          {selectedCats.length > 0 ? (
+            <View style={{ gap: Spacing.sm }}>
+              <Text style={{ color: Colors.foreground, fontWeight: '800' }}>Your categories</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                {selectedCats.map((c) => <Chip key={c.id} name={c.name} />)}
+              </View>
+            </View>
+          ) : null}
+
+          <View style={{ gap: Spacing.sm }}>
+            <Text style={{ color: Colors.foreground, fontWeight: '800' }}>
+              {catQuery.trim() ? 'Search results' : 'Top categories'}
+            </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {visible.filter((c) => catQuery.trim() || !selectedNames.has(c.name)).map((c) => (
+                <Chip key={c.id} name={c.name} />
+              ))}
+            </View>
+            {!catQuery.trim() ? (
+              <Text style={{ color: Colors.muted, fontSize: FontSize.sm }}>
+                Don't see yours? Search any of 80+ categories above.
+              </Text>
+            ) : visible.length === 0 ? (
+              <Text style={{ color: Colors.muted, fontSize: FontSize.sm }}>No categories match that search.</Text>
+            ) : null}
           </View>
-          {activeCat ? (
+
+          {activeCat && selectedNames.has(activeCat) ? (
             <View style={{ gap: Spacing.sm }}>
               <Text style={{ color: Colors.foreground, fontWeight: '700' }}>Areas for {activeCat}</Text>
               <TextInput

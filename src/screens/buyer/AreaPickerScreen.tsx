@@ -1,14 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, TouchableOpacity, Switch,
-  ScrollView, ActivityIndicator, Alert, TextInput, Dimensions,
-} from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Switch, ScrollView, ActivityIndicator, TextInput, Dimensions } from 'react-native';
 import MapView, { Circle, Marker, Region } from 'react-native-maps';
 import { areasApi, placesApi, preferencesApi, PlacePrediction, ServiceArea } from '@/lib/api';
 import { ScreenShell } from '@/components/ScreenShell';
 import { Button } from '@/components/Button';
 import { Colors, FontSize, Spacing, Radius, Shadow } from '@/theme';
 import { useTheme } from '@/contexts/ThemeContext';
+import { nabbitAlert } from '@/components/NabbitModal';
 
 const SCREEN_WIDTH = Dimensions.get('window').width;
 const MAP_HEIGHT    = 340;
@@ -235,7 +233,7 @@ export function AreaPickerScreen({ route, navigation }: any) {
       setAreas(prev => prev.some(a => a.id === area.id) ? prev : [...prev, area]);
       setSelAreaIds(prev => prev.includes(area.id) ? prev : [...prev, area.id]);
     } catch (e: any) {
-      Alert.alert('Error', e.message ?? 'Could not add area');
+      nabbitAlert('Error', e.message ?? 'Could not add area');
     }
   }
 
@@ -269,7 +267,7 @@ export function AreaPickerScreen({ route, navigation }: any) {
   // ── Save ────────────────────────────────────────────────────────────────
   async function handleSave() {
     if (!selStateCodes.length && !selAreaIds.length) {
-      Alert.alert(
+      nabbitAlert(
         'No areas selected',
         'Pick at least one state or city area — or go back to remove this alert entirely.',
       );
@@ -290,7 +288,7 @@ export function AreaPickerScreen({ route, navigation }: any) {
       }
       navigation.goBack();
     } catch (e: any) {
-      Alert.alert('Error', e.message ?? 'Could not save areas');
+      nabbitAlert('Error', e.message ?? 'Could not save areas');
       setSaving(false);
     }
   }

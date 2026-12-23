@@ -1,9 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  View, Text, FlatList, StyleSheet, ActivityIndicator,
-  TouchableOpacity, Alert,
-  LayoutAnimation, Platform, UIManager,
-} from 'react-native';
+import { View, Text, FlatList, StyleSheet, ActivityIndicator, TouchableOpacity, LayoutAnimation, Platform, UIManager } from 'react-native';
 import * as Location from 'expo-location';
 import { useNavigation, useRoute, RouteProp, useFocusEffect } from '@react-navigation/native';
 import { notificationEvents } from '@/lib/notificationEvents';
@@ -23,6 +19,7 @@ import { ScreenShell }   from '@/components/ScreenShell';
 import { Colors, FontSize, Spacing, Radius, Shadow } from '@/theme';
 import { useTheme }      from '@/contexts/ThemeContext';
 import { useAuth }       from '@/contexts/AuthContext';
+import { nabbitAlert } from '@/components/NabbitModal';
 
 // LayoutAnimation is enabled by default on iOS; Android needs the experimental
 // flag (guarded — it's a no-op on the new architecture where it's always on).
@@ -396,10 +393,10 @@ export function LiveFeedScreen({
         await tryCardPurchase(lead);
       } else if (e.message === 'already_sold') {
         markSold(lead.id);
-        Alert.alert('Lead just sold', 'Another buyer purchased this lead a moment before you.');
+        nabbitAlert('Lead just sold', 'Another buyer purchased this lead a moment before you.');
         load(true);
       } else {
-        Alert.alert('Could not unlock', e.message ?? 'Something went wrong. Please try again.');
+        nabbitAlert('Could not unlock', e.message ?? 'Something went wrong. Please try again.');
         setError(e.message);
       }
     } finally {
@@ -422,14 +419,14 @@ export function LiveFeedScreen({
         allowsDelayedPaymentMethods: false,
       });
       if (initErr) {
-        Alert.alert('Payment error', initErr.message ?? 'Could not start payment.');
+        nabbitAlert('Payment error', initErr.message ?? 'Could not start payment.');
         return;
       }
 
       const { error: payErr } = await presentPaymentSheet();
       if (payErr) {
         if (payErr.code !== 'Canceled') {
-          Alert.alert('Payment not completed', payErr.message ?? 'Please try again.');
+          nabbitAlert('Payment not completed', payErr.message ?? 'Please try again.');
         }
         return;
       }
@@ -441,13 +438,13 @@ export function LiveFeedScreen({
           const st = await leadPaymentsApi.pollCardIntent(lead.id, intent.purchaseId);
           if (st.leadGone || st.status === 'refunded') {
             markSold(lead.id);
-            Alert.alert('Lead just sold', st.message ?? 'Another buyer purchased this lead a moment before you. Your card was refunded.');
+            nabbitAlert('Lead just sold', st.message ?? 'Another buyer purchased this lead a moment before you. Your card was refunded.');
             load(true);
             return;
           }
           if (st.status === 'paid') { paid = true; break; }
           if (st.status === 'failed') {
-            Alert.alert('Payment failed', st.failureReason ?? 'Please try another card.');
+            nabbitAlert('Payment failed', st.failureReason ?? 'Please try another card.');
             return;
           }
         } catch { /* webhook may still be catching up */ }
@@ -456,16 +453,16 @@ export function LiveFeedScreen({
       await refreshProfile();
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       if (!paid) {
-        Alert.alert('Payment received', 'We are unlocking your lead now.');
+        nabbitAlert('Payment received', 'We are unlocking your lead now.');
       }
       navigation.dispatch(StackActions.push('LeadDetail', { leadId: lead.id, purchaseId: intent.purchaseId, justPurchased: true }));
     } catch (ce: any) {
       if (ce.message === 'already_sold' || ce.message === 'already_purchased') {
         markSold(lead.id);
-        Alert.alert('Lead just sold', 'Another buyer purchased this lead a moment before you.');
+        nabbitAlert('Lead just sold', 'Another buyer purchased this lead a moment before you.');
         load(true);
       } else if (ce.message === 'card_intro_exhausted') {
-        Alert.alert(
+        nabbitAlert(
           'Pay from your wallet',
           bonusOffer
             ? 'Card checkout is not available for this lead right now. Deposit and get a bonus, then unlock from your balance.'
@@ -476,7 +473,7 @@ export function LiveFeedScreen({
           ],
         );
       } else {
-        Alert.alert('Payment error', ce.message ?? 'Something went wrong. Please try again.');
+        nabbitAlert('Payment error', ce.message ?? 'Something went wrong. Please try again.');
       }
     }
   }

@@ -77,7 +77,7 @@ function MainTabs() {
       <Tab.Screen name="Buy" component={BuyHomeScreen} options={{ tabBarIcon: ({ focused }) => <TabIcon emoji="⚡" focused={focused} />, tabBarAccessibilityLabel: 'Buy leads' }} />
       <Tab.Screen name="Sell" component={isGuest ? GuestSell : SellHomeScreen} options={{ tabBarIcon: ({ focused }) => <TabIcon emoji="💼" focused={focused} />, tabBarAccessibilityLabel: 'Sell leads' }} />
       <Tab.Screen name="Wallet" component={isGuest ? GuestWallet : WalletScreen} options={{ tabBarIcon: ({ focused }) => <TabIcon emoji="💳" focused={focused} />, tabBarAccessibilityLabel: 'Wallet' }} />
-      <Tab.Screen name="Inbox" component={isGuest ? GuestInbox : InboxScreen} options={{ tabBarIcon: ({ focused }) => <TabIcon emoji="🔔" focused={focused} />, tabBarAccessibilityLabel: 'Inbox and alerts' }} />
+      <Tab.Screen name="Inbox" component={isGuest ? GuestInbox : InboxScreen} options={{ tabBarIcon: ({ focused }) => <TabIcon emoji="🔔" focused={focused} />, tabBarAccessibilityLabel: 'Inbox' }} />
       <Tab.Screen name="Account" component={isGuest ? GuestAccount : AccountScreen} options={{ tabBarIcon: ({ focused }) => <TabIcon emoji="👤" focused={focused} />, tabBarAccessibilityLabel: 'Account' }} />
     </Tab.Navigator>
   );

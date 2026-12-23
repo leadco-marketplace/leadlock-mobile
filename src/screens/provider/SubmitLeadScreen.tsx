@@ -15,24 +15,13 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { getTagsForCategory } from '../../lib/leadTags';
 import { validateUSPhone } from '../../lib/validate-phone';
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  Alert,
-  Modal,
-  FlatList,
-  TouchableOpacity,
-  TextInput,
-  ActivityIndicator,
-  Switch,
-} from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Modal, FlatList, TouchableOpacity, TextInput, ActivityIndicator, Switch } from 'react-native';
 import { Input }       from '@/components/Input';
 import { Button }      from '@/components/Button';
 import { ScreenShell } from '@/components/ScreenShell';
 import { Colors, FontSize, Spacing, Radius, Shadow } from '@/theme';
 import { useTheme } from '@/contexts/ThemeContext';
+import { nabbitAlert } from '@/components/NabbitModal';
 import {
   categoriesApi,
   leadFieldsApi,
@@ -822,7 +811,7 @@ export function SubmitLeadScreen({ navigation }: any) {
     // Required extra fields (skip textarea — replaced by chip selector)
     for (const field of activeFields) {
       if (field.strict && field.options && extraValues[field.key]?.trim() && !field.options.includes(extraValues[field.key].trim())) {
-        Alert.alert('Pick From The List', `"${extraValues[field.key]}" isn't a valid ${field.label.toLowerCase()} — please pick one from the list (choose "Other" for rare ones).`);
+        nabbitAlert('Pick From The List', `"${extraValues[field.key]}" isn't a valid ${field.label.toLowerCase()} — please pick one from the list (choose "Other" for rare ones).`);
         return;
       }
       if (field.required && field.type !== 'textarea' && !extraValues[field.key]?.trim()) {
@@ -958,7 +947,7 @@ export function SubmitLeadScreen({ navigation }: any) {
       const body = await res.json();
       if (!res.ok) { setError(body.error ?? 'Something went wrong.'); return; }
       setDuplicateInfo(null);
-      Alert.alert('Submitted for Review', 'Our team will review your lead within 24 hours.');
+      nabbitAlert('Submitted for Review', 'Our team will review your lead within 24 hours.');
     } catch (e: any) {
       setError(e.message);
     } finally {

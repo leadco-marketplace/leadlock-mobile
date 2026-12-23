@@ -1,8 +1,5 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, TouchableOpacity, Switch,
-  ActivityIndicator, Alert, TextInput,
-} from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Switch, ActivityIndicator, TextInput } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import {
   areasApi, categoriesApi, preferencesApi, profileApi, placesApi,
@@ -16,6 +13,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { Audio } from 'expo-av';
 import * as Sentry from '@sentry/react-native';
+import { nabbitAlert } from '@/components/NabbitModal';
 
 const DEFAULT_RADIUS = 25;
 
@@ -97,7 +95,7 @@ export function AlertsScreen() {
       // Report to Sentry so a caught load failure (e.g. a broken API call) is
       // visible in the feed instead of only showing a popup and disappearing.
       Sentry.captureException(e, { tags: { screen: 'AlertsScreen', op: 'load' } });
-      Alert.alert('Error', e.message ?? 'Failed to load alerts');
+      nabbitAlert('Error', e.message ?? 'Failed to load alerts');
     } finally {
       setLoading(false);
     }
@@ -129,13 +127,13 @@ export function AlertsScreen() {
   // Navigate to AreaPickerScreen to create a new pref (category already chosen)
   function openNewPrefAreas() {
     if (!selCategory) {
-      Alert.alert('Choose a category', 'Pick a category first.');
+      nabbitAlert('Choose a category', 'Pick a category first.');
       return;
     }
     // Check if pref for this category already exists
     const existing = prefs.find(p => p.service_category === selCategory);
     if (existing) {
-      Alert.alert(
+      nabbitAlert(
         'Alert exists',
         `You already have an alert for "${selCategory}". Tap "Edit Areas" on the existing card to update it.`,
       );
@@ -154,7 +152,7 @@ export function AlertsScreen() {
   }
 
   async function handleDelete(id: string) {
-    Alert.alert('Remove Alert', 'Delete this lead alert?', [
+    nabbitAlert('Remove Alert', 'Delete this lead alert?', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete', style: 'destructive',
@@ -164,7 +162,7 @@ export function AlertsScreen() {
             await preferencesApi.delete(id);
             await load();
           } catch (e: any) {
-            Alert.alert('Error', e.message);
+            nabbitAlert('Error', e.message);
           } finally {
             setDeletingId(null);
           }
@@ -394,7 +392,7 @@ function NotificationsSection({
       await onSaved();
     } catch (e: any) {
       set(prev);
-      Alert.alert('Could not save', e?.message ?? 'Please try again.');
+      nabbitAlert('Could not save', e?.message ?? 'Please try again.');
     } finally {
       setSaving(false);
     }
@@ -464,7 +462,7 @@ function AlertSoundSection({ value, onChange }: {
       await profileApi.update({ alert_sound: key });
     } catch {
       onChange(prev);       // revert if the save fails
-      Alert.alert('Could not save', 'Please try again.');
+      nabbitAlert('Could not save', 'Please try again.');
     } finally {
       setSaving(null);
     }
@@ -553,7 +551,7 @@ function BusinessLocationSection({
       setEditing(false);
       setQuery('');
     } catch (e: any) {
-      Alert.alert('Error', e.message ?? 'Could not save your business location.');
+      nabbitAlert('Error', e.message ?? 'Could not save your business location.');
     } finally {
       setSaving(false);
     }
@@ -568,7 +566,7 @@ function BusinessLocationSection({
       setQuery('');
       setSuggestions([]);
     } catch (e: any) {
-      Alert.alert('Error', e.message ?? 'Could not remove your business location.');
+      nabbitAlert('Error', e.message ?? 'Could not remove your business location.');
     } finally {
       setSaving(false);
     }

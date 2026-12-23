@@ -11,6 +11,7 @@ import { StripeProvider } from '@stripe/stripe-react-native';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import { PUSH_TOKEN_STORAGE_KEY } from '@/lib/pushToken';
 import { ThemeProvider } from '@/contexts/ThemeContext';
+import { NabbitModalHost } from '@/components/NabbitModal';
 import { AppNavigator, navigationRef } from '@/navigation/AppNavigator';
 import { pushApi } from '@/lib/api';
 import { notificationEvents } from '@/lib/notificationEvents';
@@ -333,6 +334,7 @@ function App() {
             <PushRegistrar />
             <PushResponseHandler />
             <AppNavigator />
+            <NabbitModalHost />
           </AuthProvider>
         </ThemeProvider>
       </SafeAreaProvider>

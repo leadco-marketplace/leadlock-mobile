@@ -1,7 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import {
-  View, Text, TouchableOpacity, TextInput, Alert, Platform, StyleSheet, ActivityIndicator,
-} from 'react-native';
+import { View, Text, TouchableOpacity, TextInput, Platform, StyleSheet, ActivityIndicator } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { useStripe } from '@stripe/stripe-react-native';
 import * as Haptics from 'expo-haptics';
@@ -15,9 +13,13 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { walletApi, type BonusOffer, type CashAppStatus, type SavedCard, type WalletHistoryItem } from '@/api/wallet';
 import { ensureStripe, walletPaySheetOptions, cardDepositMethod } from '@/lib/stripePay';
 import { Colors, FontSize, Spacing, Radius } from '@/theme';
+import { nabbitAlert } from '@/components/NabbitModal';
+
+import { formatMoney, formatSignedMoney } from '@/lib/money';
+import { friendlyMessage } from '@/lib/friendlyError';
 
 function money(cents: number) {
-  return `$${(cents / 100).toFixed(2)}`;
+  return formatMoney(cents);
 }
 
 export function WalletScreen() {
@@ -32,6 +34,7 @@ export function WalletScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [balance, setBalance] = useState(0);
   const [bonus, setBonus] = useState(0);
+  const [refundable, setRefundable] = useState(0);
   const [earnings, setEarnings] = useState(0);
   const [history, setHistory] = useState<WalletHistoryItem[]>([]);
   const [offer, setOffer] = useState<BonusOffer | null>(null);
@@ -52,6 +55,7 @@ export function WalletScreen() {
       ]);
       setBalance(summary.balanceCents);
       setBonus(summary.bonusCents);
+      setRefundable(summary.refundableCents);
       setEarnings(summary.earningsCents);
       setHistory(summary.history);
       setOffer(summary.bonusOffer);
@@ -69,15 +73,15 @@ export function WalletScreen() {
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   async function deposit(amountCents: number) {
-    if (amountCents < 2000) { Alert.alert('Minimum deposit', 'The minimum deposit is $20.'); return; }
-    if (amountCents > 2_000_000) { Alert.alert('Maximum deposit', 'The maximum single deposit is $20,000.'); return; }
+    if (amountCents < 2000) { nabbitAlert('Minimum deposit', 'The minimum deposit is $20.'); return; }
+    if (amountCents > 2_000_000) { nabbitAlert('Maximum deposit', 'The maximum single deposit is $20,000.'); return; }
     const instant = method !== 'bank';
     if (instant && status && !status.allowed) {
-      Alert.alert('Bank deposit required', 'Instant deposits are not available on this account yet. Use bank transfer.');
+      nabbitAlert('Bank deposit required', 'Instant deposits are not available on this account yet. Use bank transfer.');
       return;
     }
     if (instant && status?.perDepositCapCents && amountCents > status.perDepositCapCents) {
-      Alert.alert('Deposit limit', `The most you can deposit instantly right now is ${money(status.perDepositCapCents)}. Use bank for a larger amount.`);
+      nabbitAlert('Deposit limit', `The most you can deposit instantly right now is ${money(status.perDepositCapCents)}. Use bank for a larger amount.`);
       return;
     }
     setBusy(amountCents);
@@ -94,46 +98,60 @@ export function WalletScreen() {
         applePay: method === 'card' && Platform.OS === 'ios' ? { merchantCountryCode: 'US' } : undefined,
         googlePay: method === 'card' && Platform.OS === 'android' ? { merchantCountryCode: 'US', testEnv: __DEV__ } : undefined,
       });
-      if (initErr) { Alert.alert('Payment error', initErr.message ?? 'Could not start the deposit.'); return; }
+      if (initErr) { nabbitAlert('Payment error', initErr.message ?? 'Could not start the deposit.'); return; }
       const { error: payErr } = await presentPaymentSheet();
       if (payErr) {
-        if (payErr.code !== 'Canceled') Alert.alert('Payment not completed', payErr.message ?? 'Please try again.');
+        if (payErr.code !== 'Canceled') nabbitAlert('Payment not completed', payErr.message ?? 'Please try again.');
         return;
       }
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       await load();
-      Alert.alert(
+      nabbitAlert(
         method === 'bank' ? 'Bank transfer started' : 'Deposit received',
         method === 'bank'
           ? 'Bank transfers take 1–4 business days. Your balance updates when the deposit settles.'
           : 'Funds are being added to your wallet.',
       );
     } catch (e: any) {
-      Alert.alert('Deposit failed', e?.message ?? 'Please try again.');
+      nabbitAlert('Deposit failed', e?.message ?? 'Please try again.');
     } finally {
       setBusy(null);
     }
   }
 
+  function refundDestination(): string {
+    const card = cards.find((c) => c.isDefault) ?? cards[0];
+    if (card?.last4) return `${(card.brand ?? 'card').toUpperCase()} ending in ${card.last4}`;
+    return 'the original payment method';
+  }
+
   async function refund() {
-    Alert.alert('Refund unused balance', 'Unused wallet funds go back to the original payment method. Continue?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Refund',
-        onPress: async () => {
-          setBusy('refund');
-          try {
-            const res = await walletApi.refund();
-            await load();
-            Alert.alert('Refund started', res.refundedCents ? `${money(res.refundedCents)} is on the way back.` : 'Your refund is being processed.');
-          } catch (e: any) {
-            Alert.alert('Could not refund', e?.message ?? 'Please try again.');
-          } finally {
-            setBusy(null);
-          }
+    if (refundable <= 0) {
+      nabbitAlert('Nothing to refund', 'Your wallet has no refundable balance right now.');
+      return;
+    }
+    nabbitAlert(
+      'Refund unused balance',
+      `Refund ${money(refundable)} back to ${refundDestination()}? Bonus credits stay in your wallet and cannot be refunded.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Refund',
+          onPress: async () => {
+            setBusy('refund');
+            try {
+              const res = await walletApi.refund();
+              await load();
+              nabbitAlert('Refund started', res.refundedCents ? `${money(res.refundedCents)} is on the way back.` : 'Your refund is being processed.');
+            } catch (e: any) {
+              nabbitAlert('Could not refund', friendlyMessage(e, 'Your wallet has no refundable balance right now.'));
+            } finally {
+              setBusy(null);
+            }
+          },
         },
-      },
-    ]);
+      ],
+    );
   }
 
   async function repay() {
@@ -151,10 +169,10 @@ export function WalletScreen() {
         if (payErr && payErr.code !== 'Canceled') throw new Error(payErr.message);
         await load();
       } else {
-        Alert.alert('Repayment', 'Open Wallet again after the backend enables in-app repayment for this charge.');
+        nabbitAlert('Repayment', 'Open Wallet again after the backend enables in-app repayment for this charge.');
       }
     } catch (e: any) {
-      Alert.alert('Could not start repayment', e?.message ?? 'Please try again.');
+      nabbitAlert('Could not start repayment', e?.message ?? 'Please try again.');
     } finally {
       setBusy(null);
     }
@@ -184,7 +202,11 @@ export function WalletScreen() {
               <>
                 <Text style={{ color: Colors.muted, fontSize: FontSize.xs, fontWeight: '700' }}>AVAILABLE BALANCE</Text>
                 <Text style={{ color: Colors.foreground, fontSize: FontSize.hero, fontWeight: '800' }}>{money(balance)}</Text>
-                <Text style={{ color: Colors.muted, fontSize: FontSize.sm }}>Bonus balance {money(bonus)}</Text>
+                {bonus > 0 ? (
+                  <Text style={{ color: Colors.muted, fontSize: FontSize.sm }}>
+                    of which {money(bonus)} is bonus, leads only, non-refundable
+                  </Text>
+                ) : null}
               </>
             )}
             {canSell && (
@@ -265,7 +287,7 @@ export function WalletScreen() {
                   label="Deposit"
                   onPress={() => {
                     const dollars = parseFloat(custom.replace(/[^0-9.]/g, ''));
-                    if (!isFinite(dollars)) { Alert.alert('Enter an amount'); return; }
+                    if (!isFinite(dollars)) { nabbitAlert('Enter an amount'); return; }
                     setCustom('');
                     deposit(Math.round(dollars * 100));
                   }}
@@ -289,13 +311,25 @@ export function WalletScreen() {
           )}
 
           {canBuy && (
-            <Button
-              label={busy === 'refund' ? 'Refunding…' : 'Withdraw / refund unused balance'}
-              variant="secondary"
-              onPress={refund}
-              loading={busy === 'refund'}
-              fullWidth
-            />
+            <>
+              <Button
+                label={busy === 'refund' ? 'Refunding…' : 'Withdraw / refund unused balance'}
+                variant="secondary"
+                onPress={refund}
+                loading={busy === 'refund'}
+                disabled={refundable <= 0}
+                fullWidth
+              />
+              {refundable <= 0 ? (
+                <Text style={{ color: Colors.muted, fontSize: FontSize.xs, textAlign: 'center' }}>
+                  Your wallet has no refundable balance right now.
+                </Text>
+              ) : (
+                <Text style={{ color: Colors.muted, fontSize: FontSize.xs, textAlign: 'center' }}>
+                  Refundable now: {money(refundable)} to {refundDestination()}
+                </Text>
+              )}
+            </>
           )}
 
           {canSell && (
@@ -316,7 +350,7 @@ export function WalletScreen() {
                 <Text style={{ color: Colors.muted, fontSize: FontSize.xs }}>{new Date(item.createdAt).toLocaleString()}</Text>
               </View>
               <Text style={{ color: item.amountCents >= 0 ? Colors.good : Colors.foreground, fontWeight: '700' }}>
-                {item.amountCents >= 0 ? '+' : ''}{money(item.amountCents)}
+                {formatSignedMoney(item.amountCents)}
               </Text>
             </View>
           ))}

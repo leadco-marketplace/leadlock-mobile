@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, Alert } from 'react-native';
+import { View, Text, StyleSheet } from 'react-native';
 import { accountApi } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Colors, FontSize, Spacing, Radius } from '@/theme';
 import { Button } from '@/components/Button';
+import { nabbitAlert } from '@/components/NabbitModal';
 
 export function RoleEnableCard({
   missing,
@@ -22,7 +23,7 @@ export function RoleEnableCard({
       await accountApi.enableRole(missing);
       await refreshProfile();
     } catch (e: any) {
-      Alert.alert('Could not enable this side', e?.message ?? 'Please try again.');
+      nabbitAlert('Could not enable this side', e?.message ?? 'Please try again.');
     } finally {
       setBusy(false);
     }

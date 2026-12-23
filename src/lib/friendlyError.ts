@@ -1,29 +1,66 @@
 /**
  * friendlyError — turns a raw API error code (what `request()` throws as
- * e.message, e.g. "unauthorized", "insert_failed", "HTTP 500") into a short,
- * calm, human message so the UI never shows scary raw error text.
- *
- * Keeps the headline to ~2-3 words (per product direction) with an optional
- * one-line hint, so a hiccup reads like a normal app state, not a crash — the
- * point is to keep people IN the app instead of scaring them off.
+ * e.message, e.g. "unauthorized", "nothing_to_refund") into a short, calm,
+ * human message so the UI never shows raw codes.
  */
 export type FriendlyError = { title: string; hint?: string };
 
-export function friendlyError(code?: string | null): FriendlyError {
-  const c = (code ?? "").toLowerCase();
+const CODE_MESSAGES: Record<string, string> = {
+  nothing_to_refund: 'Your wallet has no refundable balance right now.',
+  refund_failed: 'The refund could not be completed. Please try again.',
+  reserve_failed: 'The refund could not be started. Please try again.',
+  unauthorized: 'Please sign in again to continue.',
+  forbidden: "This isn't available on your account.",
+  not_purchased: "This isn't available on your account.",
+  mismatch: "This isn't available on your account.",
+  purchase_not_found: "This lead isn't available on your account.",
+  insert_failed: 'Something went wrong. Please try again.',
+  stripe_not_configured: 'Payments are not available right now. Please try again later.',
+};
 
-  // Session / auth
-  if (c === "unauthorized" || c.includes("401") || c.includes("token")) {
-    return { title: "Session expired", hint: "Please sign in again to continue." };
+export function friendlyError(code?: string | null): FriendlyError {
+  const c = (code ?? '').toLowerCase();
+
+  if (c === 'nothing_to_refund') {
+    return { title: 'Nothing to refund', hint: CODE_MESSAGES.nothing_to_refund };
   }
-  // Not allowed / not theirs / not found for this account
-  if (c === "forbidden" || c === "not_purchased" || c === "mismatch" || c === "purchase_not_found") {
-    return { title: "Not available", hint: "This isn't available on your account." };
+  if (c === 'unauthorized' || c.includes('401') || c.includes('token')) {
+    return { title: 'Session expired', hint: 'Please sign in again to continue.' };
   }
-  // Network / offline
-  if (c.includes("network") || c.includes("fetch") || c.includes("timeout") || c.includes("failed to")) {
-    return { title: "Connection issue", hint: "Check your signal and try again." };
+  if (c === 'forbidden' || c === 'not_purchased' || c === 'mismatch' || c === 'purchase_not_found') {
+    return { title: 'Not available', hint: "This isn't available on your account." };
   }
-  // Real server-side failures (5xx / insert / create) and everything else
-  return { title: "Something went wrong", hint: "Please try again in a moment." };
+  if (c.includes('network') || c.includes('fetch') || c.includes('timeout') || c.includes('failed to')) {
+    return { title: 'Connection issue', hint: 'Check your signal and try again.' };
+  }
+  if (CODE_MESSAGES[c]) {
+    return { title: 'Something went wrong', hint: CODE_MESSAGES[c] };
+  }
+  return { title: 'Something went wrong', hint: 'Please try again in a moment.' };
+}
+
+/** True when a string looks like a raw API code rather than a sentence. */
+export function looksLikeErrorCode(value?: string | null): boolean {
+  if (!value) return false;
+  return /^[a-z][a-z0-9_]*$/.test(value.trim());
+}
+
+/** Human text for any thrown error or raw code. Never returns a snake_case code. */
+export function friendlyMessage(err: unknown, fallback = 'Please try again.'): string {
+  const raw = typeof err === 'string'
+    ? err
+    : err && typeof err === 'object' && 'message' in err
+      ? String((err as { message?: unknown }).message ?? '')
+      : '';
+  const code = err && typeof err === 'object' && 'code' in err
+    ? String((err as { code?: unknown }).code ?? '')
+    : '';
+  const key = (code || raw).trim();
+  if (CODE_MESSAGES[key]) return CODE_MESSAGES[key];
+  if (looksLikeErrorCode(raw) || looksLikeErrorCode(code)) {
+    const mapped = friendlyError(key);
+    return mapped.hint ?? mapped.title;
+  }
+  if (raw && !looksLikeErrorCode(raw)) return raw;
+  return fallback;
 }

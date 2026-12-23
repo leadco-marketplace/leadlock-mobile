@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { View, Text, Alert } from 'react-native';
+import { View, Text } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useFocusEffect } from '@react-navigation/native';
 import { ScreenShell } from '@/components/ScreenShell';
@@ -8,6 +8,7 @@ import { SkeletonList } from '@/components/Skeleton';
 import { sellerApi, type ProviderSmsState } from '@/api/seller';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Colors, FontSize, Spacing, Radius } from '@/theme';
+import { nabbitAlert } from '@/components/NabbitModal';
 
 export function TextToSubmitScreen() {
   useTheme();
@@ -35,7 +36,7 @@ export function TextToSubmitScreen() {
       await sellerApi.enableSms();
       await load();
     } catch (e: any) {
-      Alert.alert('Could not enable Text-to-Submit', e?.message ?? 'Please try again.');
+      nabbitAlert('Could not enable Text-to-Submit', e?.message ?? 'Please try again.');
     } finally {
       setBusy(false);
     }
@@ -63,7 +64,7 @@ export function TextToSubmitScreen() {
                 variant="secondary"
                 onPress={async () => {
                   await Clipboard.setStringAsync(number);
-                  Alert.alert('Copied', 'Your Text-to-Submit number is on the clipboard.');
+                  nabbitAlert('Copied', 'Your Text-to-Submit number is on the clipboard.');
                 }}
                 fullWidth
               />

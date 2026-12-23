@@ -1,7 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import {
-  View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Keyboard, Alert,
-} from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Keyboard } from 'react-native';
 import { useStripe } from '@stripe/stripe-react-native';
 import { ScreenShell } from '@/components/ScreenShell';
 import { Input } from '@/components/Input';
@@ -16,6 +14,7 @@ import { walletApi } from '@/api/wallet';
 import { sellerApi } from '@/api/seller';
 import { ensureStripe, walletPaySheetOptions, cardDepositMethod } from '@/lib/stripePay';
 import { Colors, Spacing, Radius, FontSize } from '@/theme';
+import { nabbitAlert } from '@/components/NabbitModal';
 
 /**
  * Buyer onboarding — mirrors the web /onboarding flow step-for-step:
@@ -231,7 +230,7 @@ export function OnboardingScreen() {
     // Welcome the buyer + remind them their first lead is free before the gate
     // lifts. The Alert is OS-level, so it stays on top after we navigate to the feed.
     if (freeCoverCents > 0) {
-      Alert.alert(
+      nabbitAlert(
         '🎁 Welcome to Nabbit!',
         `Your first lead is free — we cover up to $${(freeCoverCents / 100).toFixed(0)}. No deposit needed, and it's satisfaction-guaranteed: you only use it when you actually connect with a real customer. Just unlock any lead to claim it.`,
       );

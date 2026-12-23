@@ -1,8 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import {
-  View, Text, StyleSheet, ActivityIndicator,
-  TouchableOpacity, ScrollView, Modal, Pressable, TextInput,
-} from 'react-native';
+import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity, ScrollView, Modal, Pressable, TextInput } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { leadsApi, rateApi, reportsApi, PurchasedLead, RatingThumb, CallLogEntry, ReportReason, THUMBS_UP_REASONS, THUMBS_DOWN_REASONS } from '@/lib/api';
@@ -15,7 +12,8 @@ import { useTheme } from '@/contexts/ThemeContext';
 import Constants from 'expo-constants';
 import { Audio } from 'expo-av';
 import { supabase } from '@/lib/supabase';
-import { Linking, Alert } from 'react-native';
+import { Linking } from 'react-native';
+import { nabbitAlert } from '@/components/NabbitModal';
 
 const BASE = (Constants.expoConfig?.extra?.apiBaseUrl as string) ?? 'https://www.nabbitmarketplace.com';
 
@@ -574,7 +572,7 @@ function DisputePanel({ leadId, purchaseId }: { leadId: string; purchaseId: stri
       await buyerApi.dispute({ leadId, purchaseId, reasonCode: 'quality', note });
       setDone(true);
     } catch (e: any) {
-      Alert.alert('Could not open dispute', e?.message ?? 'Please try again.');
+      nabbitAlert('Could not open dispute', e?.message ?? 'Please try again.');
     } finally {
       setBusy(false);
     }
@@ -630,10 +628,10 @@ function ReleaseNoAnswerPanel({ leadId }: { leadId: string }) {
           setBusy(true);
           try {
             await buyerApi.releaseNoAnswer(leadId);
-            Alert.alert('Lead released', 'The seller has a short window to fix the contact. If they cannot, the sale is reversed.');
+            nabbitAlert('Lead released', 'The seller has a short window to fix the contact. If they cannot, the sale is reversed.');
             setStatus({ enabled: true, eligible: false });
           } catch (e: any) {
-            Alert.alert('Could not release lead', e?.message ?? 'Please try again.');
+            nabbitAlert('Could not release lead', e?.message ?? 'Please try again.');
           } finally {
             setBusy(false);
           }
@@ -847,7 +845,7 @@ function CallHistory({ purchaseId }: { purchaseId: string }) {
         }
       });
     } catch {
-      Alert.alert('Playback Error', 'Could not play the recording. Try again.');
+      nabbitAlert('Playback Error', 'Could not play the recording. Try again.');
     } finally {
       setLoadingId(null);
     }

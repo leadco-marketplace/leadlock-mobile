@@ -9,9 +9,10 @@
  *    "Enjoying Nabbit? Rate us." → native review. Shown once, only after the app
  *    has been installed for PROMPT_AFTER_DAYS, and never on the very first launch.
  */
-import { Platform, Linking, Alert } from 'react-native';
+import { Platform, Linking } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as StoreReview from 'expo-store-review';
+import { nabbitAlert } from '@/components/NabbitModal';
 
 // LIVE store identities.
 const IOS_APP_ID = '6768565789';
@@ -71,7 +72,7 @@ export async function maybePromptForReview(): Promise<void> {
     const ageDays = (Date.now() - Number(first)) / 86_400_000;
     if (!isFinite(ageDays) || ageDays < PROMPT_AFTER_DAYS) return;
 
-    Alert.alert(
+    nabbitAlert(
       'Enjoying Nabbit?',
       'If the app has been helpful, a quick rating means a lot — and helps other pros find us.',
       [

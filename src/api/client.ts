@@ -1,5 +1,6 @@
 import Constants from 'expo-constants';
 import { supabase } from '@/lib/supabase';
+import { friendlyMessage } from '@/lib/friendlyError';
 
 export const BASE = (Constants.expoConfig?.extra?.apiBaseUrl as string) ?? 'https://www.nabbitmarketplace.com';
 
@@ -72,7 +73,7 @@ export async function request<T>(path: string, opts?: RequestInit): Promise<T> {
       ?? (res.status >= 500
         ? 'Connection problem — please try again in a moment.'
         : `Request failed (${res.status})`);
-    throw new ApiError(String(msg), res.status, String(code), body);
+    throw new ApiError(friendlyMessage(String(msg), 'Please try again.'), res.status, String(code), body);
   }
   return body as T;
 }

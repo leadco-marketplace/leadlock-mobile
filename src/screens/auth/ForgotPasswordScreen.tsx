@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { supabase } from '@/lib/supabase';
 import { Input }  from '@/components/Input';
@@ -7,6 +7,7 @@ import { Button } from '@/components/Button';
 import { Colors, FontSize, Spacing, Radius } from '@/theme';
 import type { AuthStackParamList } from '@/navigation/AuthNavigator';
 import Constants from 'expo-constants';
+import { nabbitAlert } from '@/components/NabbitModal';
 
 // The web base (live www.nabbitmarketplace.com / test test.nabbitmarketplace.com).
 // Reset links must land on /reset-password (which handles the token) — not the
@@ -28,13 +29,13 @@ export function ForgotPasswordScreen({ navigation }: Props) {
   const [sent,    setSent]    = useState(false);
 
   async function handleSend() {
-    if (!email.trim()) { Alert.alert('Enter your email'); return; }
+    if (!email.trim()) { nabbitAlert('Enter your email'); return; }
     setLoading(true);
     const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
       redirectTo: `${WEB_APP}/reset-password`,
     });
     setLoading(false);
-    if (error) { Alert.alert('Error', error.message); return; }
+    if (error) { nabbitAlert('Error', error.message); return; }
     setSent(true);
   }
 

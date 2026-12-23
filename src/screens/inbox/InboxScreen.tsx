@@ -4,10 +4,16 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { ScreenShell } from '@/components/ScreenShell';
 import { EmptyState } from '@/components/EmptyState';
 import { SkeletonList } from '@/components/Skeleton';
-import { broadcastsApi, reachApi, type Announcement } from '@/lib/api';
+import { providerApi, reachApi, type ProviderLead } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Colors, FontSize, Spacing, Radius } from '@/theme';
+
+type InboxRow = {
+  lead: ProviderLead;
+  unread: number;
+  preview: string;
+};
 
 export function InboxScreen() {
   useTheme();
@@ -15,74 +21,97 @@ export function InboxScreen() {
   const navigation = useNavigation<any>();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [items, setItems] = useState<Announcement[]>([]);
-  const [unreadReach, setUnreadReach] = useState(0);
+  const [rows, setRows] = useState<InboxRow[]>([]);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const inbox = await broadcastsApi.inbox();
-      setItems(inbox.items ?? []);
-      if (profile?.can_sell) {
-        const unread = await reachApi.unread().catch(() => ({ total: 0 }));
-        setUnreadReach(unread.total ?? 0);
+      const [unread, subs] = await Promise.all([
+        reachApi.unread().catch(() => ({ total: 0, byLeadId: {} as Record<string, number> })),
+        providerApi.getSubmissions().catch(() => ({ leads: [] as ProviderLead[] })),
+      ]);
+      const byLead = unread.byLeadId ?? {};
+      const leads = (subs.leads ?? []).slice(0, 40);
+      const histories = await Promise.all(leads.map(async (lead) => {
+        try {
+          const thread = await reachApi.history({ leadId: lead.id });
+          return { lead, thread };
+        } catch {
+          return { lead, thread: null };
+        }
+      }));
+      const next: InboxRow[] = [];
+      for (const { lead, thread } of histories) {
+        const messages = thread?.messages ?? [];
+        const unreadCount = byLead[lead.id] ?? 0;
+        if (!messages.length && unreadCount <= 0) continue;
+        const last = messages[messages.length - 1];
+        next.push({
+          lead,
+          unread: unreadCount,
+          preview: last?.label || (last?.chip ? String(last.chip).replace(/_/g, ' ') : 'Buyer message'),
+        });
       }
-    } catch {
-      setItems([]);
+      next.sort((a, b) => b.unread - a.unread);
+      setRows(next);
+      setError(null);
+    } catch (e: any) {
+      setRows([]);
+      setError(e?.message ?? 'Could not load messages.');
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [profile?.can_sell]);
+  }, []);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  const canSell = !!profile?.can_sell || profile?.role === 'provider' || profile?.role === 'admin';
 
   return (
     <ScreenShell
       title="Inbox"
-      subtitle="Alerts, messages, and announcements"
+      subtitle="Messages from buyers about leads you submitted"
       onRefresh={() => { setRefreshing(true); load(); }}
       refreshing={refreshing}
     >
-      <TouchableOpacity
-        onPress={() => navigation.navigate('AlertSettings')}
-        style={{ backgroundColor: Colors.panel, borderColor: Colors.borderOrange, borderWidth: 1, borderRadius: Radius.lg, padding: Spacing.md }}
-        accessibilityRole="button"
-        accessibilityLabel="Lead alert settings"
-      >
-        <Text style={{ color: Colors.foreground, fontWeight: '700' }}>Lead alert settings</Text>
-        <Text style={{ color: Colors.muted, fontSize: FontSize.xs, marginTop: 4 }}>Trades, areas, push, email, and SMS</Text>
-      </TouchableOpacity>
-
-      {profile?.can_sell ? (
-        <TouchableOpacity
-          onPress={() => navigation.navigate('Messages')}
-          style={{ backgroundColor: Colors.panel, borderColor: Colors.border2, borderWidth: 1, borderRadius: Radius.lg, padding: Spacing.md }}
-          accessibilityRole="button"
-          accessibilityLabel="Buyer messages"
-        >
-          <Text style={{ color: Colors.foreground, fontWeight: '700' }}>
-            Buyer messages{unreadReach > 0 ? ` · ${unreadReach} unread` : ''}
-          </Text>
-          <Text style={{ color: Colors.muted, fontSize: FontSize.xs, marginTop: 4 }}>Reply when a buyer cannot reach a customer</Text>
-        </TouchableOpacity>
-      ) : null}
-
-      {loading ? <SkeletonList count={3} /> : items.length === 0 ? (
+      {!canSell ? (
         <EmptyState
-          emoji="🔔"
-          title="You're all caught up"
-          body="New lead alerts and announcements will land here."
+          emoji="💬"
+          title="No buyer messages"
+          body="When you submit leads, buyers can message you here if they get no answer, a wrong number, or need help."
         />
-      ) : items.map((it) => (
+      ) : loading ? <SkeletonList count={3} /> : error ? (
+        <EmptyState emoji="⚠️" title="Couldn't load messages" body={error} />
+      ) : rows.length === 0 ? (
+        <EmptyState
+          emoji="💬"
+          title="No buyer messages yet"
+          body="If a buyer can't reach the customer — no answer, wrong number, or needs help — the conversation shows up here, grouped by lead."
+        />
+      ) : rows.map((row) => (
         <TouchableOpacity
-          key={it.recipient_id}
-          onPress={() => navigation.navigate('Announcements')}
-          style={{ backgroundColor: Colors.panel, borderColor: it.read ? Colors.border : Colors.orange, borderWidth: 1, borderRadius: Radius.lg, padding: Spacing.md }}
+          key={row.lead.id}
+          onPress={() => navigation.navigate('ReachChat', { leadId: row.lead.id, leadCode: row.lead.lead_code })}
+          style={{ backgroundColor: Colors.panel, borderColor: row.unread ? Colors.orange : Colors.border2, borderWidth: 1, borderRadius: Radius.lg, padding: Spacing.md }}
           accessibilityRole="button"
-          accessibilityLabel={it.title}
+          accessibilityLabel={`Messages for ${row.lead.service_category}`}
         >
-          <Text style={{ color: Colors.foreground, fontWeight: '700' }}>{it.title}</Text>
-          <Text style={{ color: Colors.muted, fontSize: FontSize.sm, marginTop: 4 }} numberOfLines={2}>{it.body}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.sm }}>
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: Colors.foreground, fontWeight: '700' }}>{row.lead.service_category}</Text>
+              <Text style={{ color: Colors.muted, fontSize: FontSize.xs, marginTop: 4 }}>
+                {row.lead.lead_code ? `#${row.lead.lead_code} · ` : ''}
+                {row.lead.nationwide ? 'Nationwide' : `${row.lead.city}, ${row.lead.state}`}
+              </Text>
+              <Text style={{ color: Colors.text, fontSize: FontSize.sm, marginTop: 4 }} numberOfLines={1}>{row.preview}</Text>
+            </View>
+            {row.unread > 0 ? (
+              <View style={{ minWidth: 24, height: 24, borderRadius: 12, paddingHorizontal: 7, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.orange }}>
+                <Text style={{ color: '#fff', fontSize: FontSize.xs, fontWeight: '800' }}>{row.unread}</Text>
+              </View>
+            ) : null}
+          </View>
         </TouchableOpacity>
       ))}
     </ScreenShell>

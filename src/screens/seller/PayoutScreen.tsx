@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { View, Text, TextInput, Alert, Linking } from 'react-native';
+import { View, Text, TextInput, Linking } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { ScreenShell } from '@/components/ScreenShell';
 import { Button } from '@/components/Button';
@@ -7,6 +7,7 @@ import { SkeletonList } from '@/components/Skeleton';
 import { walletApi } from '@/api/wallet';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Colors, FontSize, Spacing, Radius } from '@/theme';
+import { nabbitAlert } from '@/components/NabbitModal';
 
 export function PayoutScreen() {
   useTheme();
@@ -38,7 +39,7 @@ export function PayoutScreen() {
       if (!url) throw new Error('Payout setup did not return a Stripe link.');
       await Linking.openURL(url);
     } catch (e: any) {
-      Alert.alert('Could not start payout setup', e?.message ?? 'Please try again.');
+      nabbitAlert('Could not start payout setup', e?.message ?? 'Please try again.');
     } finally {
       setBusy(false);
     }
@@ -46,15 +47,15 @@ export function PayoutScreen() {
 
   async function withdraw() {
     const cents = Math.round(parseFloat(amount.replace(/[^0-9.]/g, '')) * 100);
-    if (!cents || cents <= 0) { Alert.alert('Enter an amount'); return; }
+    if (!cents || cents <= 0) { nabbitAlert('Enter an amount'); return; }
     setBusy(true);
     try {
       await walletApi.withdraw(cents);
       setAmount('');
       await load();
-      Alert.alert('Withdrawal started', 'Funds usually arrive in 1–2 business days.');
+      nabbitAlert('Withdrawal started', 'Funds usually arrive in 1–2 business days.');
     } catch (e: any) {
-      Alert.alert('Could not withdraw', e?.message ?? 'Finish payout setup, then try again.');
+      nabbitAlert('Could not withdraw', e?.message ?? 'Finish payout setup, then try again.');
     } finally {
       setBusy(false);
     }
