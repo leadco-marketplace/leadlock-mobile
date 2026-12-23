@@ -86,7 +86,7 @@ export function AlertsScreen() {
       setPrefs(fetchedPrefs);
       setBaseAddress(fetchedProfile.base_address ?? '');
       setAlertSound(fetchedProfile.alert_sound ?? 'default');
-      setNotifySms(fetchedProfile.notify_sms ?? false);
+      setNotifySms(fetchedProfile.notify_sms ?? true);
       setNotifyEmail(fetchedProfile.notify_email ?? true);
       setNotifyPush(fetchedProfile.notify_push ?? true);
       setNotifyEmail(fetchedProfile.notify_email ?? true);

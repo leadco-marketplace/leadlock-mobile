@@ -132,6 +132,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       AsyncStorage.removeItem(THEME_STORAGE_KEY).catch(() => {});
       // Sign in immediately after
       const { error } = await supabase.auth.signInWithPassword({ email, password });
+      if (!error) {
+        const { data: { session: next } } = await supabase.auth.getSession();
+        if (next?.user?.id) {
+          const { registerForPushNotifications } = await import('@/lib/pushRegister');
+          registerForPushNotifications(next.user.id).catch(() => {});
+        }
+        const { profileApi } = await import('@/lib/api');
+        profileApi.update({ notify_email: true, notify_sms: true, notify_push: true }).catch(() => {});
+      }
       return error?.message ?? null;
     } catch (e: any) {
       return e.message ?? 'Network error';

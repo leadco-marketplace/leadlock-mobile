@@ -40,6 +40,11 @@ const GREEN = '#4ade80';
 
 export function OnboardingScreen() {
   const { user, profile, refreshProfile } = useAuth();
+  useEffect(() => {
+    if (user?.id) {
+      import('@/lib/pushRegister').then((m) => m.registerForPushNotifications(user.id)).catch(() => {});
+    }
+  }, [user?.id]);
   const { initPaymentSheet, presentPaymentSheet } = useStripe();
   const canBuy = !!profile?.can_buy || profile?.role === 'buyer' || profile?.role === 'admin';
   const canSell = !!profile?.can_sell || profile?.role === 'provider';

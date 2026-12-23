@@ -1,6 +1,7 @@
 import Constants from 'expo-constants';
 import { supabase } from '@/lib/supabase';
 import { friendlyMessage } from '@/lib/friendlyError';
+import { noteAccountHoldResponse } from '@/lib/accountHold';
 
 export const BASE = (Constants.expoConfig?.extra?.apiBaseUrl as string) ?? 'https://www.nabbitmarketplace.com';
 
@@ -67,6 +68,7 @@ export async function request<T>(path: string, opts?: RequestInit): Promise<T> {
   try { body = text ? JSON.parse(text) : null; } catch { /* non-JSON error page */ }
   if (!res.ok) {
     const code = typeof body?.error === 'string' ? body.error : `http_${res.status}`;
+    noteAccountHoldResponse(res.status, String(code));
     const msg = body?.error
       ?? body?.detail
       ?? body?.message

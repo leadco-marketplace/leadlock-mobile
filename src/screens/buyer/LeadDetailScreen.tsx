@@ -81,6 +81,8 @@ function CallPanel({ purchaseId, hasAlt }: { purchaseId: string; hasAlt?: boolea
       });
       const body = await res.json();
       if (!res.ok) {
+        const { noteAccountHoldResponse } = await import('@/lib/accountHold');
+        noteAccountHoldResponse(res.status, typeof body?.error === 'string' ? body.error : null);
         const err = new Error(body.error ?? 'Failed to load extension') as Error & { code?: string };
         err.code = typeof body?.error === 'string' ? body.error : `http_${res.status}`;
         throw err;
