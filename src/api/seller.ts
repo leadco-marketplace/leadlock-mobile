@@ -73,6 +73,10 @@ export const sellerApi = {
       method: 'POST',
       body: JSON.stringify({ services }),
     }),
+  deleteService: (category: string) =>
+    request<{ ok?: boolean }>(`/api/provider/services?category=${encodeURIComponent(category)}`, {
+      method: 'DELETE',
+    }),
 
   hotAreas: () => requestOptional<any>('/api/provider/hot-areas'),
   apiKeys: () => request<{ keys: ProviderApiKey[] }>('/api/provider/api-keys'),

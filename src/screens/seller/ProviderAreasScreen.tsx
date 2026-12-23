@@ -5,7 +5,7 @@ import { ScreenShell } from '@/components/ScreenShell';
 import { Button } from '@/components/Button';
 import { SkeletonList } from '@/components/Skeleton';
 import { nabbitAlert } from '@/components/NabbitModal';
-import { categoriesApi, areasApi, leadsApi, type ServiceCategory, type ServiceArea } from '@/lib/api';
+import { categoriesApi, leadsApi, type ServiceCategory } from '@/lib/api';
 import { sellerApi, type ProviderService } from '@/api/seller';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Colors, FontSize, Spacing, Radius } from '@/theme';
@@ -17,11 +17,9 @@ export function ProviderAreasScreen() {
   const [saving, setSaving] = useState(false);
   const [categories, setCategories] = useState<ServiceCategory[]>([]);
   const [services, setServices] = useState<ProviderService[]>([]);
+  const [savedServices, setSavedServices] = useState<ProviderService[]>([]);
   const [volume, setVolume] = useState<Record<string, number>>({});
   const [catQuery, setCatQuery] = useState('');
-  const [query, setQuery] = useState('');
-  const [results, setResults] = useState<ServiceArea[]>([]);
-  const [activeCat, setActiveCat] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -43,8 +41,9 @@ export function ProviderAreasScreen() {
       }
       setCategories(cats);
       setServices(svcs ?? []);
+      setSavedServices(svcs ?? []);
       setVolume(counts);
-      setError(svcs ? null : 'Trades and areas will sync when the seller services API accepts the app session.');
+      setError(svcs ? null : 'Trades will sync when the seller services API accepts the app session.');
     } catch (e: any) {
       setError(friendlyMessage(e, 'Could not load trades.'));
     } finally {
@@ -74,32 +73,27 @@ export function ProviderAreasScreen() {
   }, [categories, catQuery]);
 
   function toggleCat(name: string) {
-    setActiveCat(name);
-    setServices((prev) => prev.some((s) => s.category === name)
-      ? prev.filter((s) => s.category !== name)
-      : [...prev, { category: name, area_ids: [] }]);
-  }
-
-  async function search(q: string) {
-    setQuery(q);
-    if (q.trim().length < 2) { setResults([]); return; }
-    try { setResults(await areasApi.search(q.trim())); } catch { setResults([]); }
-  }
-
-  function addArea(area: ServiceArea) {
-    if (!activeCat) return;
-    setServices((prev) => prev.map((s) => s.category === activeCat
-      ? { ...s, area_ids: s.area_ids.includes(area.id) ? s.area_ids : [...s.area_ids, area.id] }
-      : s));
-    setQuery('');
-    setResults([]);
+    setServices((prev) => {
+      if (prev.some((s) => s.category === name)) return prev.filter((s) => s.category !== name);
+      const existing = savedServices.find((s) => s.category === name);
+      return [...prev, { category: name, area_ids: existing?.area_ids ?? [] }];
+    });
   }
 
   async function save() {
     setSaving(true);
     try {
-      await sellerApi.saveServices(services);
-      nabbitAlert('Saved', 'Your trades and areas are updated.');
+      const payload = services.map((s) => {
+        const existing = savedServices.find((row) => row.category === s.category);
+        return { category: s.category, area_ids: existing?.area_ids ?? s.area_ids ?? [] };
+      });
+      if (payload.length > 0) await sellerApi.saveServices(payload);
+      const kept = new Set(payload.map((s) => s.category));
+      for (const row of savedServices) {
+        if (!kept.has(row.category)) await sellerApi.deleteService(row.category);
+      }
+      setSavedServices(payload);
+      nabbitAlert('Saved', 'Your categories are updated.');
     } catch (e: any) {
       nabbitAlert('Could not save', friendlyMessage(e));
     } finally {
@@ -134,7 +128,7 @@ export function ProviderAreasScreen() {
   const visible = catQuery.trim() ? searchCats : topCats;
 
   return (
-    <ScreenShell title="My Categories & Areas" subtitle="Where you sell leads" onRefresh={load} refreshing={loading}>
+    <ScreenShell title="My Categories" subtitle="The trades you sell leads in" onRefresh={load} refreshing={loading}>
       {loading ? <SkeletonList /> : (
         <>
           {error ? <Text style={{ color: Colors.warn }}>{error}</Text> : null}
@@ -174,24 +168,7 @@ export function ProviderAreasScreen() {
             ) : null}
           </View>
 
-          {activeCat && selectedNames.has(activeCat) ? (
-            <View style={{ gap: Spacing.sm }}>
-              <Text style={{ color: Colors.foreground, fontWeight: '700' }}>Areas for {activeCat}</Text>
-              <TextInput
-                value={query}
-                onChangeText={search}
-                placeholder="Search a city"
-                placeholderTextColor={Colors.placeholder}
-                style={{ borderWidth: 1, borderColor: Colors.border2, borderRadius: Radius.md, padding: Spacing.md, color: Colors.foreground }}
-              />
-              {results.map((a) => (
-                <TouchableOpacity key={a.id} onPress={() => addArea(a)} style={{ paddingVertical: 8 }}>
-                  <Text style={{ color: Colors.foreground }}>{a.name}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          ) : null}
-          <Button label={saving ? 'Saving…' : 'Save trades and areas'} onPress={save} loading={saving} fullWidth />
+          <Button label={saving ? 'Saving…' : 'Save categories'} onPress={save} loading={saving} fullWidth />
         </>
       )}
     </ScreenShell>

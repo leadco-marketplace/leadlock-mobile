@@ -187,12 +187,20 @@ export function OnboardingScreen() {
         });
       }
       if (canSell) {
+        const existing = canBuy ? [] : (await sellerApi.services().catch(() => [])) ?? [];
         await sellerApi.completeOnboarding({
           firstName: firstName.trim(),
           lastName: lastName.trim(),
           companyName: companyName.trim(),
           phone: phone.trim(),
-          services: selectedCats.map((category) => ({ category, area_ids: picked.map((a) => a.id) })),
+          services: selectedCats.map((category) => ({
+            category,
+            // Buyers still save coverage areas. Seller-only setup no longer asks
+            // for areas; keep any area_ids already stored for that trade.
+            area_ids: canBuy
+              ? picked.map((a) => a.id)
+              : (existing.find((row) => row.category === category)?.area_ids ?? []),
+          })),
         });
       }
       setSaved(true);
@@ -213,7 +221,7 @@ export function OnboardingScreen() {
       if (!phoneVerified)   return 'Please verify your phone number before continuing.';
     }
     if (step === 1 && selectedCats.length === 0) return 'Please select at least one service category.';
-    if (step === 2 && selectedAreas.length === 0) return 'Please select at least one service area.';
+    if (step === 2 && canBuy && selectedAreas.length === 0) return 'Please select at least one service area.';
     return null;
   }
 
@@ -221,14 +229,16 @@ export function OnboardingScreen() {
     const err = validateStep();
     if (err) { setError(err); return; }
     setError(null);
-    if (step === 2) {
+    if (step === 2 || (step === 1 && !canBuy)) {
       const ok = await saveProfileAndPrefs();
       if (!ok) return;
+      setStep(3);
+      return;
     }
     setStep(s => s + 1);
   }
 
-  function goBack() { setError(null); setStep(s => s - 1); }
+  function goBack() { setError(null); setStep(s => (s === 3 && !canBuy ? 1 : s - 1)); }
 
   // ── Step 4 actions ─────────────────────────────────────────────────────
   async function finish() {
@@ -620,7 +630,7 @@ export function OnboardingScreen() {
             : <View style={{ flex: 1 }} />}
           <View style={{ flex: 1 }}>
             <Button
-              label={step === 2 ? (saving ? 'Saving…' : 'Save & Continue →') : 'Continue →'}
+              label={(step === 2 || (step === 1 && !canBuy)) ? (saving ? 'Saving…' : 'Save & Continue →') : 'Continue →'}
               onPress={goNext}
               loading={saving}
               fullWidth

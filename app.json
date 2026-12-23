@@ -18,7 +18,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.leadco.marketplace",
-      "buildNumber": "84",
+      "buildNumber": "85",
       "appStoreUrl": "https://apps.apple.com/app/id6768565789?action=write-review",
       "infoPlist": {
         "UIBackgroundModes": [

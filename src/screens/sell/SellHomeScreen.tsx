@@ -80,8 +80,8 @@ export function SellHomeScreen() {
             onPress={() => navigation.navigate('MySubmissions')}
           />
           <HubRow
-            title="My Categories & Areas"
-            subtitle="Trades and cities you cover"
+            title="My Categories"
+            subtitle="The trades you sell leads in"
             onPress={() => navigation.navigate('ProviderAreas')}
           />
           <HubRow
