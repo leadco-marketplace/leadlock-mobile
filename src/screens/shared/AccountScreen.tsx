@@ -5,7 +5,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import { profileApi, phoneVerifyApi, walletApi, accountApi } from '@/lib/api';
 import { openTour } from '@/lib/tour';
-import { openAppStoreReview } from '@/lib/rateApp';
+import { canShowRateRow, requestNativeReview } from '@/lib/rateApp';
 import { ScreenShell } from '@/components/ScreenShell';
 import { Button } from '@/components/Button';
 import { Colors, FontSize, Spacing, Radius, Shadow } from '@/theme';
@@ -565,8 +565,9 @@ export function AccountScreen() {
             <Text style={{ color: Colors.muted, fontSize: FontSize.lg }}>›</Text>
           </TouchableOpacity>
 
+          {canShowRateRow() ? (
           <TouchableOpacity
-            onPress={openAppStoreReview}
+            onPress={requestNativeReview}
             style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: Spacing.sm + 2, borderTopWidth: 1, borderTopColor: Colors.border }}
             activeOpacity={0.7}
           >
@@ -576,6 +577,7 @@ export function AccountScreen() {
             </View>
             <Text style={{ color: Colors.muted, fontSize: FontSize.lg }}>›</Text>
           </TouchableOpacity>
+          ) : null}
         </View>
       )}
 
