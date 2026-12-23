@@ -372,6 +372,30 @@ export const profileApi = {
 };
 
 // ── Account (dual-role) ─────────────────────────────────────────────────────
+export type CallingPhone = {
+  id: string;
+  phone: string;
+  verified_at?: string | null;
+};
+
+function asCallingPhones(body: unknown): CallingPhone[] {
+  const rows = Array.isArray(body)
+    ? body
+    : body && typeof body === 'object' && Array.isArray((body as { phones?: unknown }).phones)
+      ? (body as { phones: unknown[] }).phones
+      : [];
+  return rows.flatMap((row) => {
+    if (!row || typeof row !== 'object') return [];
+    const item = row as { id?: unknown; phone?: unknown; verified_at?: unknown };
+    if (typeof item.id !== 'string' || typeof item.phone !== 'string') return [];
+    return [{
+      id: item.id,
+      phone: item.phone,
+      verified_at: typeof item.verified_at === 'string' ? item.verified_at : null,
+    }];
+  });
+}
+
 export const accountApi = {
   /** Add the missing side to a single-role account (makes it dual). After this
    *  the user signs out + back in and picks the new side at the gate. */
@@ -380,6 +404,21 @@ export const accountApi = {
       '/api/account/enable-role',
       { method: 'POST', body: JSON.stringify({ role }) },
     ),
+  callingPhones: async () => asCallingPhones(await request<unknown>('/api/account/calling-phones')),
+  sendCallingPhoneCode: (phone: string) =>
+    request<{ ok?: boolean }>('/api/account/calling-phones', {
+      method: 'POST',
+      body: JSON.stringify({ phone }),
+    }),
+  verifyCallingPhone: (phone: string, code: string) =>
+    request<{ ok?: boolean }>('/api/account/calling-phones/verify', {
+      method: 'POST',
+      body: JSON.stringify({ phone, code }),
+    }),
+  deleteCallingPhone: (id: string) =>
+    request<{ ok?: boolean }>(`/api/account/calling-phones/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
 };
 
 // ── Preferences ────────────────────────────────────────────────────────────

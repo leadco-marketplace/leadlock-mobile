@@ -538,6 +538,22 @@ export function AccountScreen() {
       </View>
 
 
+      {!isGuest && (
+        <TouchableOpacity
+          style={[styles.linkCard, { backgroundColor: Colors.panel, borderColor: Colors.borderOrange, shadowColor: Colors.glowColor }]}
+          onPress={() => navigation.navigate('CallingPhones')}
+          activeOpacity={0.75}
+          accessibilityRole="button"
+          accessibilityLabel="Calling phones"
+        >
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.linkCardTitle, { color: Colors.foreground }]}>Calling phones</Text>
+            <Text style={[styles.linkCardSub, { color: Colors.muted }]}>Calls from these numbers connect directly without a code.</Text>
+          </View>
+          <Text style={[styles.linkArrow, { color: Colors.muted }]}>›</Text>
+        </TouchableOpacity>
+      )}
+
       {/* ── Help & more ───────────────────────────────────────── */}
       {!isGuest && (
         <View style={[styles.card, { backgroundColor: Colors.panel, borderColor: Colors.borderOrange, shadowColor: Colors.glowColor }]}>

@@ -51,6 +51,10 @@ interface PinData {
   pinId: string;
   /** Server flag. true = call the pool number from the profile phone, no extension. */
   pinFree?: boolean;
+  /** Server flag. true with callCode = hybrid calling. */
+  hybrid?: boolean;
+  /** 4-digit code for a call that is not from a registered phone. */
+  callCode?: string | null;
   expired?: boolean;
   message?: string | null;
 }
@@ -63,6 +67,12 @@ function maskPhone(phone: string): string {
 
 function isPinFree(data: PinData | null): boolean {
   return data?.pinFree === true;
+}
+
+function hybridCode(data: PinData | null): string | null {
+  if (data?.hybrid !== true) return null;
+  const code = String(data.callCode ?? '').trim();
+  return code ? code : null;
 }
 
 async function authHeaders(): Promise<Record<string, string>> {
@@ -183,8 +193,69 @@ function CallPanel({ purchaseId, hasAlt }: { purchaseId: string; hasAlt?: boolea
   if (!pinData) return null;
 
   const pinFree = isPinFree(pinData);
+  const callCode = hybridCode(pinData);
   const buyerPhone = profile?.phone?.trim() || '';
   const phoneUnverified = profile?.phone_verified === false || profile?.phoneVerified === false;
+
+  if (callCode) {
+    return (
+      <View style={[callStyles.box, { backgroundColor: Colors.panel2 }]}>
+        <Text style={[callStyles.sectionLabel, { color: Colors.accent }]}>📞  CALL CUSTOMER</Text>
+        {hasAlt && (
+          <View style={{ flexDirection: 'row', gap: 6, marginBottom: 10 }}>
+            {(['primary', 'alt'] as const).map(w => (
+              <TouchableOpacity
+                key={w}
+                onPress={() => { if (w !== which) setWhich(w); }}
+                style={{
+                  paddingVertical: 6, paddingHorizontal: 12, borderRadius: 8,
+                  backgroundColor: which === w ? Colors.accent : 'transparent',
+                  borderWidth: 1, borderColor: which === w ? Colors.accent : Colors.border,
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '700', color: which === w ? '#fff' : Colors.muted }}>
+                  {w === 'primary' ? 'Primary' : 'Alternate'}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+        <Text style={[callStyles.pinLabel, { color: Colors.muted }]}>NUMBER TO CALL</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, alignSelf: 'stretch' }}>
+          <Text style={[callStyles.dialInLarge, { color: Colors.foreground, flex: 1 }]}>{formatPhone(pinData.dialIn)}</Text>
+          <TouchableOpacity
+            onPress={async () => {
+              await Clipboard.setStringAsync(pinData.dialIn).catch(() => {});
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1400);
+            }}
+            style={callStyles.copyBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Copy number"
+          >
+            <Text style={callStyles.copyBtnText}>{copied ? 'Copied' : 'Copy'}</Text>
+          </TouchableOpacity>
+        </View>
+        <TouchableOpacity
+          style={callStyles.callBtn}
+          onPress={() => { Linking.openURL(`tel:${pinData.dialIn}`).catch(() => {}); }}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel="Call Customer Now"
+        >
+          <Text style={callStyles.callBtnText}>📞  Call Customer Now</Text>
+        </TouchableOpacity>
+        <Text style={[callStyles.hint, { color: Colors.muted }]}>
+          Calling from your registered phone? You'll connect directly.
+        </Text>
+        <Text style={[callStyles.hint, { color: Colors.muted }]}>
+          Calling from another number? Enter code{' '}
+          <Text style={{ fontWeight: '800', color: Colors.accent, fontSize: FontSize.lg, letterSpacing: 2 }}>{callCode}</Text>
+          {' '}when asked.
+        </Text>
+      </View>
+    );
+  }
 
   if (pinFree && (!buyerPhone || phoneUnverified || phoneIssue)) {
     return (
@@ -420,6 +491,20 @@ const callStyles = StyleSheet.create({
     color: Colors.foreground,
     fontVariant: ['tabular-nums'],
   },
+  dialInLarge: {
+    fontSize: FontSize.xl,
+    fontWeight: '800',
+    color: Colors.foreground,
+    fontVariant: ['tabular-nums'],
+  },
+  copyBtn: {
+    borderWidth: 1,
+    borderColor: Colors.accent,
+    borderRadius: Radius.md,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+  },
+  copyBtnText: { color: Colors.accent, fontWeight: '800', fontSize: FontSize.sm },
   pin: {
     fontSize: FontSize.xxl,
     fontWeight: '700',

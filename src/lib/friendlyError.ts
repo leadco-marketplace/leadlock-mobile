@@ -16,6 +16,12 @@ const CODE_MESSAGES: Record<string, string> = {
   purchase_not_found: "This lead isn't available on your account.",
   insert_failed: 'Something went wrong. Please try again.',
   stripe_not_configured: 'Payments are not available right now. Please try again later.',
+  invalid_code: 'That code is not correct. Check the text message and try again.',
+  invalid_phone: 'Enter a valid phone number.',
+  phone_taken: 'That phone number is already on an account.',
+  phone_in_use: 'That phone number is already on an account.',
+  too_many_requests: 'Too many attempts. Please wait a moment and try again.',
+  rate_limited: 'Too many attempts. Please wait a moment and try again.',
 };
 
 export function friendlyError(code?: string | null): FriendlyError {
