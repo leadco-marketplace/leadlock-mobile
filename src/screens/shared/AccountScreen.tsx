@@ -28,7 +28,7 @@ type PhoneStep = 'idle' | 'entering' | 'sending' | 'verifying' | 'done';
 export function AccountScreen() {
   const { profile, signOut, signInAsGuest: _signInAsGuest, isGuest, refreshProfile, dual, effectiveRole, setActiveRole } = useAuth();
   const { mode: themeMode, setMode: setThemeMode } = useTheme();
-  const { initPaymentSheet, presentPaymentSheet } = useStripe();
+  const { initPaymentSheet, presentPaymentSheet, confirmPayment, retrievePaymentIntent } = useStripe();
   const navigation = useNavigation<any>();
   // Route by effectiveRole (the value AppNavigator uses to mount Buyer vs Provider),
   // NOT profile.role. For a DUAL account, profile.role can be 'provider' while the
@@ -195,6 +195,31 @@ export function AccountScreen() {
 
       // returnURL is REQUIRED for the Cash App app-to-app redirect back into our
       // app; scheme is registered in app config (leadco / leadcotest).
+      if (method === 'cashapp') {
+        const { error: cashErr } = await confirmPayment(clientSecret, { paymentMethodType: 'CashApp' });
+        if (cashErr) {
+          reportPaymentSheetError(cashErr, 'cashapp', 'Account', amountCents);
+          nabbitAlert('Cash App payment not completed', cashErr.code === 'Canceled'
+            ? 'Cash App payment was canceled. Your wallet was not changed.'
+            : 'Cash App payment was not completed. Your wallet was not changed.');
+          return;
+        }
+        for (let i = 0; i < 12; i++) {
+          const settled = await retrievePaymentIntent(clientSecret);
+          const status = settled.paymentIntent?.status;
+          if (status === 'Succeeded' || status === 'Processing') break;
+          if (status === 'RequiresPaymentMethod' || status === 'Canceled') {
+            nabbitAlert('Cash App payment not completed', 'Cash App payment was not completed. Your wallet was not changed.');
+            return;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+        await refreshProfile();
+        await loadCashAppStatus();
+        nabbitAlert('Deposit received', "We're adding the funds to your balance now.");
+        return;
+      }
+
       const scheme = (Constants.expoConfig?.scheme as string) ?? 'leadco';
       const { error: initErr } = await initPaymentSheet({
         merchantDisplayName: 'Nabbit Marketplace',

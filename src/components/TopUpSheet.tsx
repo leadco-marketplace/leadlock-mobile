@@ -6,7 +6,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Button } from '@/components/Button';
 import { nabbitAlert } from '@/components/NabbitModal';
 import { walletApi, type BonusOffer, type CashAppStatus } from '@/api/wallet';
-import { ensureStripe, walletPaySheetOptions, cardDepositMethod } from '@/lib/stripePay';
+import { ensureStripe, walletPaySheetOptions, cardDepositMethod, waitForPaymentIntent, cashAppFailureMessage } from '@/lib/stripePay';
 import { formatMoney } from '@/lib/money';
 import { friendlyMessage } from '@/lib/friendlyError';
 import { errorCodeOf, reportClientEvent, reportPaymentSheetError } from '@/lib/clientEvents';
@@ -38,7 +38,7 @@ export function TopUpSheet({
   onDeposited: () => void;
 }) {
   useTheme();
-  const { initPaymentSheet, presentPaymentSheet } = useStripe();
+  const { initPaymentSheet, presentPaymentSheet, confirmPayment, retrievePaymentIntent } = useStripe();
   const [offer, setOffer] = useState<BonusOffer | null>(null);
   const [status, setStatus] = useState<CashAppStatus | null>(null);
   const [selected, setSelected] = useState(10000);
@@ -89,6 +89,27 @@ export function TopUpSheet({
       const apiMethod = method === 'cashapp' ? 'cashapp' : cardDepositMethod();
       const intent = await walletApi.depositIntent(amountCents, apiMethod);
       await ensureStripe(intent.publishableKey);
+      if (method === 'cashapp') {
+        const { error: cashErr } = await confirmPayment(intent.clientSecret, { paymentMethodType: 'CashApp' });
+        if (cashErr) {
+          reportPaymentSheetError(cashErr, 'cashapp', 'TopUpSheet', amountCents);
+          nabbitAlert('Cash App payment not completed', cashAppFailureMessage(cashErr));
+          return;
+        }
+        const outcome = await waitForPaymentIntent(retrievePaymentIntent, intent.clientSecret);
+        if (outcome === 'canceled' || outcome === 'failed') {
+          nabbitAlert('Cash App payment not completed', 'Cash App payment was not completed. Your wallet was not changed.');
+          return;
+        }
+        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        onDeposited();
+        onClose();
+        nabbitAlert(
+          outcome === 'succeeded' ? 'Deposit received' : 'Deposit pending',
+          outcome === 'succeeded' ? 'Funds are being added to your wallet.' : 'Cash App approved the payment. Your balance will update in a moment.',
+        );
+        return;
+      }
       const { error: initErr } = await initPaymentSheet({
         ...walletPaySheetOptions('payment'),
         paymentIntentClientSecret: intent.clientSecret,
@@ -104,7 +125,7 @@ export function TopUpSheet({
       }
       const { error: payErr } = await presentPaymentSheet();
       if (payErr) {
-        reportPaymentSheetError(payErr, method === 'cashapp' ? 'cashapp' : (Platform.OS === 'ios' ? 'apple_pay' : 'google_pay'), 'TopUpSheet', amountCents);
+        reportPaymentSheetError(payErr, Platform.OS === 'ios' ? 'apple_pay' : 'google_pay', 'TopUpSheet', amountCents);
         if (payErr.code !== 'Canceled') nabbitAlert('Payment not completed', payErr.message ?? 'Please try again.');
         return;
       }

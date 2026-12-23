@@ -9,12 +9,24 @@ export function appScheme(): string {
   return (Constants.expoConfig?.scheme as string) ?? 'leadco';
 }
 
+/** Deep link Stripe uses to return from Cash App, bank auth, and 3DS. */
+export function stripeReturnURL(): string {
+  return `${appScheme()}://stripe-redirect`;
+}
+
+export function isStripeReturnUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  return url.includes('stripe-redirect') || url.includes('safepay') || url.includes('stripe_redirect');
+}
+
 export async function ensureStripe(publishableKey?: string | null) {
   if (!publishableKey) return;
   try {
     await initStripe({
       publishableKey,
       merchantIdentifier: STRIPE_MERCHANT_ID,
+      urlScheme: appScheme(),
+      setReturnUrlSchemeOnAndroid: true,
     });
   } catch {
     /* provider already initialized */
@@ -28,11 +40,42 @@ export function walletPaySheetOptions(kind: 'payment' | 'setup' = 'payment') {
     : undefined;
   return {
     merchantDisplayName: 'Nabbit Marketplace',
-    returnURL: `${appScheme()}://stripe-redirect`,
+    returnURL: stripeReturnURL(),
     applePay,
     googlePay,
     allowsDelayedPaymentMethods: kind === 'payment',
   };
+}
+
+type StripeIntentStatus = string | undefined;
+
+export async function waitForPaymentIntent(
+  retrievePaymentIntent: (clientSecret: string) => Promise<{ paymentIntent?: { status?: StripeIntentStatus } | null; error?: { message?: string } | null }>,
+  clientSecret: string,
+): Promise<'succeeded' | 'processing' | 'failed' | 'canceled'> {
+  for (let i = 0; i < 20; i++) {
+    const { paymentIntent } = await retrievePaymentIntent(clientSecret);
+    const status = paymentIntent?.status;
+    if (status === 'Succeeded') return 'succeeded';
+    if (status === 'Canceled') return 'canceled';
+    if (status === 'RequiresPaymentMethod') return 'failed';
+    if (status === 'Processing' && i >= 8) return 'processing';
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  return 'processing';
+}
+
+export function cashAppFailureMessage(error?: { code?: string; message?: string } | null): string {
+  if (!error || error.code === 'Canceled') {
+    return 'Cash App payment was canceled. Your wallet was not changed.';
+  }
+  const message = error.message ?? '';
+  if (/declin/i.test(message) || /cancel/i.test(message)) {
+    return 'Cash App payment was not completed. Your wallet was not changed.';
+  }
+  return message && !/^[a-z0-9_]+$/.test(message)
+    ? message
+    : 'Cash App payment was not completed. Your wallet was not changed.';
 }
 
 export function cardDepositMethod(): 'applepay' | 'googlepay' {

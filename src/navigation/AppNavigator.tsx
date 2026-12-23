@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useMemo } from 'react';
 import { View, ActivityIndicator } from 'react-native';
+import { Linking } from 'react-native';
 import { NavigationContainer, DefaultTheme, LinkingOptions } from '@react-navigation/native';
+import { appScheme, isStripeReturnUrl } from '@/lib/stripePay';
 import { useAuth }            from '@/contexts/AuthContext';
 import { AuthNavigator }      from './AuthNavigator';
 import { MainNavigator }      from './MainNavigator';
@@ -55,7 +57,18 @@ function buildNavTheme(mode: 'light' | 'dark' | 'inner-light') {
  * automatically when a `linking` prop is passed to NavigationContainer.
  */
 const linking: LinkingOptions<any> = {
-  prefixes: ['leadco://'],
+  prefixes: [`${appScheme()}://`, 'leadco://', 'leadcotest://'],
+  async getInitialURL() {
+    const url = await Linking.getInitialURL();
+    if (isStripeReturnUrl(url)) return null;
+    return url;
+  },
+  subscribe(listener) {
+    const sub = Linking.addEventListener('url', ({ url }) => {
+      if (!isStripeReturnUrl(url)) listener(url);
+    });
+    return () => sub.remove();
+  },
   config: {
     screens: {
       // BuyerNavigator is a Stack → BuyerTabs (Tab) → individual screens.

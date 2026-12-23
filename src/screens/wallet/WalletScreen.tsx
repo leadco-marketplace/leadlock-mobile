@@ -11,7 +11,7 @@ import { RoleEnableCard } from '@/components/RoleEnableCard';
 import { useAuth } from '@/contexts/AuthContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import { walletApi, type BonusOffer, type CashAppStatus, type SavedCard, type WalletHistoryItem } from '@/api/wallet';
-import { ensureStripe, walletPaySheetOptions, cardDepositMethod } from '@/lib/stripePay';
+import { ensureStripe, walletPaySheetOptions, cardDepositMethod, waitForPaymentIntent, cashAppFailureMessage } from '@/lib/stripePay';
 import { Colors, FontSize, Spacing, Radius } from '@/theme';
 import { nabbitAlert } from '@/components/NabbitModal';
 
@@ -27,7 +27,7 @@ export function WalletScreen() {
   useTheme();
   const { profile, refreshProfile } = useAuth();
   const navigation = useNavigation<any>();
-  const { initPaymentSheet, presentPaymentSheet } = useStripe();
+  const { initPaymentSheet, presentPaymentSheet, confirmPayment, retrievePaymentIntent } = useStripe();
   const canBuy = !!profile?.can_buy || profile?.role === 'buyer' || profile?.role === 'admin';
   const canSell = !!profile?.can_sell || profile?.role === 'provider' || profile?.role === 'admin';
 
@@ -45,6 +45,7 @@ export function WalletScreen() {
   const [custom, setCustom] = useState('');
   const [busy, setBusy] = useState<number | 'custom' | 'refund' | 'repay' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [depositPending, setDepositPending] = useState(false);
 
   const load = useCallback(async () => {
     setError(null);
@@ -86,10 +87,46 @@ export function WalletScreen() {
       return;
     }
     setBusy(amountCents);
+    setError(null);
+    setDepositPending(false);
     try {
       const apiMethod = method === 'card' ? cardDepositMethod() : method;
       const intent = await walletApi.depositIntent(amountCents, apiMethod);
       await ensureStripe(intent.publishableKey);
+      const balanceBefore = balance;
+
+      if (method === 'cashapp') {
+        const { error: cashErr } = await confirmPayment(intent.clientSecret, { paymentMethodType: 'CashApp' });
+        if (cashErr) {
+          reportPaymentSheetError(cashErr, 'cashapp', 'Wallet', amountCents);
+          nabbitAlert('Cash App payment not completed', cashAppFailureMessage(cashErr));
+          return;
+        }
+        setDepositPending(true);
+        const outcome = await waitForPaymentIntent(retrievePaymentIntent, intent.clientSecret);
+        if (outcome === 'canceled' || outcome === 'failed') {
+          setDepositPending(false);
+          nabbitAlert('Cash App payment not completed', 'Cash App payment was not completed. Your wallet was not changed.');
+          return;
+        }
+        let credited = false;
+        for (let i = 0; i < 12; i++) {
+          const summary = await walletApi.summary().catch(() => null);
+          if (summary && summary.balanceCents > balanceBefore) { credited = true; break; }
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        await load();
+        setDepositPending(false);
+        nabbitAlert(
+          credited ? 'Deposit received' : 'Deposit pending',
+          credited
+            ? 'Funds are being added to your wallet.'
+            : 'Cash App approved the payment. Your balance will update in a moment.',
+        );
+        return;
+      }
+
       const { error: initErr } = await initPaymentSheet({
         ...walletPaySheetOptions('payment'),
         paymentIntentClientSecret: intent.clientSecret,
@@ -272,6 +309,9 @@ export function WalletScreen() {
               <Text style={{ color: Colors.muted, fontSize: FontSize.xs }}>
                 {method === 'cashapp' ? 'Approve in Cash App within 1 hour.' : method === 'bank' ? 'Takes 1–4 business days.' : 'Pay instantly with Apple Pay, Google Pay, or a card.'}
               </Text>
+              {depositPending ? (
+                <Text style={{ color: Colors.foreground, fontSize: FontSize.sm, fontWeight: '700' }}>Confirming your deposit…</Text>
+              ) : null}
               <View style={styles.amountRow}>
                 {[2500, 5000, 10000, 20000].map((cents) => (
                   <TouchableOpacity

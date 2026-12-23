@@ -6,6 +6,8 @@ import * as SplashScreen from 'expo-splash-screen';
 import * as Notifications from 'expo-notifications';
 import Constants from 'expo-constants';
 import { StripeProvider } from '@stripe/stripe-react-native';
+import { StripeRedirectHandler } from '@/components/StripeRedirectHandler';
+import { appScheme } from '@/lib/stripePay';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import { ThemeProvider } from '@/contexts/ThemeContext';
 import { NabbitModalHost } from '@/components/NabbitModal';
@@ -252,11 +254,17 @@ function App() {
   }, []);
 
   return (
-    <StripeProvider publishableKey={STRIPE_PK} merchantIdentifier={STRIPE_MERCHANT_ID}>
+    <StripeProvider
+      publishableKey={STRIPE_PK}
+      merchantIdentifier={STRIPE_MERCHANT_ID}
+      urlScheme={appScheme()}
+      setReturnUrlSchemeOnAndroid
+    >
       <SafeAreaProvider>
         <ThemeProvider>
           <AuthProvider>
             <StatusBar style="auto" />
+            <StripeRedirectHandler />
             <HeldOrApp />
             <NabbitModalHost />
           </AuthProvider>
