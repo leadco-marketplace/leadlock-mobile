@@ -19,6 +19,7 @@ import { preferencesApi } from '@/lib/api';
 import { walletApi as walletSummaryApi } from '@/api/wallet';
 import { formatMoney } from '@/lib/money';
 import { LinearGradient } from 'expo-linear-gradient';
+import { errorCodeOf, reportClientEvent, reportPaymentSheetError } from '@/lib/clientEvents';
 
 const WEB_APP = (Constants.expoConfig?.extra?.apiBaseUrl as string) ?? 'https://www.nabbitmarketplace.com';
 
@@ -211,12 +212,14 @@ export function AccountScreen() {
           : undefined,
       });
       if (initErr) {
+        reportPaymentSheetError(initErr, 'payment_sheet_init', 'Account', amountCents);
         nabbitAlert('Payment error', initErr.message ?? 'Could not start the deposit.');
         return;
       }
 
       const { error: payErr } = await presentPaymentSheet();
       if (payErr) {
+        reportPaymentSheetError(payErr, method === 'googlepay' ? (Platform.OS === 'ios' ? 'apple_pay' : 'google_pay') : method, 'Account', amountCents);
         // Cancelling the sheet is not an error we surface loudly.
         if (payErr.code !== 'Canceled') {
           nabbitAlert('Payment not completed', payErr.message ?? 'Please try again.');
@@ -236,6 +239,7 @@ export function AccountScreen() {
         nabbitAlert('✅ Deposit received', "We're adding the funds to your balance now.");
       }
     } catch (e: any) {
+      reportClientEvent({ errorCode: errorCodeOf(e, 'top_up_failed'), step: 'top_up', screen: 'Account', amountCents });
       nabbitAlert('Error', e.message ?? 'Network error. Please try again.');
     } finally {
       setBuyingCredits(null);

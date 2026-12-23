@@ -20,6 +20,7 @@ import { Colors, FontSize, Spacing, Radius, Shadow } from '@/theme';
 import { useTheme }      from '@/contexts/ThemeContext';
 import { useAuth }       from '@/contexts/AuthContext';
 import { nabbitAlert } from '@/components/NabbitModal';
+import { errorCodeOf, reportClientEvent, reportPaymentSheetError } from '@/lib/clientEvents';
 
 // LayoutAnimation is enabled by default on iOS; Android needs the experimental
 // flag (guarded — it's a no-op on the new architecture where it's always on).
@@ -419,12 +420,14 @@ export function LiveFeedScreen({
         allowsDelayedPaymentMethods: false,
       });
       if (initErr) {
+        reportPaymentSheetError(initErr, 'payment_sheet_init', 'LiveFeed', intent.amountCents);
         nabbitAlert('Payment error', initErr.message ?? 'Could not start payment.');
         return;
       }
 
       const { error: payErr } = await presentPaymentSheet();
       if (payErr) {
+        reportPaymentSheetError(payErr, Platform.OS === 'ios' ? 'apple_pay' : 'google_pay', 'LiveFeed', intent.amountCents);
         if (payErr.code !== 'Canceled') {
           nabbitAlert('Payment not completed', payErr.message ?? 'Please try again.');
         }
@@ -444,6 +447,7 @@ export function LiveFeedScreen({
           }
           if (st.status === 'paid') { paid = true; break; }
           if (st.status === 'failed') {
+            reportClientEvent({ errorCode: st.failureReason || 'payment_failed', step: 'payment', screen: 'LiveFeed', amountCents: intent.amountCents });
             nabbitAlert('Payment failed', st.failureReason ?? 'Please try another card.');
             return;
           }
@@ -473,6 +477,7 @@ export function LiveFeedScreen({
           ],
         );
       } else {
+        reportClientEvent({ errorCode: errorCodeOf(ce, 'payment_failed'), step: 'payment', screen: 'LiveFeed', amountCents: lead.buyer_price_cents ?? lead.price_cents });
         nabbitAlert('Payment error', ce.message ?? 'Something went wrong. Please try again.');
       }
     }

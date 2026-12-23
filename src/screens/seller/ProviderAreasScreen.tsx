@@ -26,15 +26,20 @@ export function ProviderAreasScreen() {
 
   const load = useCallback(async () => {
     try {
-      const [cats, svcs, leads] = await Promise.all([
+      const [cats, svcs] = await Promise.all([
         categoriesApi.getAll(),
         sellerApi.services(),
-        leadsApi.getLive().catch(() => []),
       ]);
       const counts: Record<string, number> = {};
-      for (const lead of leads ?? []) {
-        const name = lead.service_category;
-        if (name) counts[name] = (counts[name] ?? 0) + 1;
+      const hasVolume = (cats ?? []).some((c) => c.lead_volume_30d != null && Number.isFinite(Number(c.lead_volume_30d)));
+      if (hasVolume) {
+        for (const c of cats ?? []) counts[c.name] = Number(c.lead_volume_30d ?? 0) || 0;
+      } else {
+        const leads = await leadsApi.getLive().catch(() => []);
+        for (const lead of leads ?? []) {
+          const name = lead.service_category;
+          if (name) counts[name] = (counts[name] ?? 0) + 1;
+        }
       }
       setCategories(cats);
       setServices(svcs ?? []);

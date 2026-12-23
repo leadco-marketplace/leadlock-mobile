@@ -14,6 +14,7 @@ import { Audio } from 'expo-av';
 import { supabase } from '@/lib/supabase';
 import { Linking } from 'react-native';
 import { nabbitAlert } from '@/components/NabbitModal';
+import { reportClientEvent } from '@/lib/clientEvents';
 
 const BASE = (Constants.expoConfig?.extra?.apiBaseUrl as string) ?? 'https://www.nabbitmarketplace.com';
 
@@ -79,9 +80,14 @@ function CallPanel({ purchaseId, hasAlt }: { purchaseId: string; hasAlt?: boolea
         body: JSON.stringify({ purchaseId, forceNew, which: target }),
       });
       const body = await res.json();
-      if (!res.ok) throw new Error(body.error ?? 'Failed to load extension');
+      if (!res.ok) {
+        const err = new Error(body.error ?? 'Failed to load extension') as Error & { code?: string };
+        err.code = typeof body?.error === 'string' ? body.error : `http_${res.status}`;
+        throw err;
+      }
       setPinData(body as PinData);
     } catch (e: any) {
+      reportClientEvent({ errorCode: e?.code || e?.message || 'call_prepare_failed', step: 'call_prepare', screen: 'LeadDetail' });
       setError(e.message ?? 'Could not load call extension');
     } finally {
       setLoading(false);

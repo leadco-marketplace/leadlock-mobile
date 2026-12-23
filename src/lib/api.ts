@@ -435,6 +435,8 @@ export type ServiceCategory = {
   id: string;
   name: string;
   group_name: string | null;
+  /** 30-day lead count when the categories API includes it. */
+  lead_volume_30d?: number | null;
 };
 
 export const categoriesApi = {

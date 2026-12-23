@@ -17,6 +17,7 @@ import { nabbitAlert } from '@/components/NabbitModal';
 
 import { formatMoney, formatSignedMoney } from '@/lib/money';
 import { friendlyMessage } from '@/lib/friendlyError';
+import { errorCodeOf, reportClientEvent, reportPaymentSheetError } from '@/lib/clientEvents';
 
 function money(cents: number) {
   return formatMoney(cents);
@@ -98,9 +99,14 @@ export function WalletScreen() {
         applePay: method === 'card' && Platform.OS === 'ios' ? { merchantCountryCode: 'US' } : undefined,
         googlePay: method === 'card' && Platform.OS === 'android' ? { merchantCountryCode: 'US', testEnv: __DEV__ } : undefined,
       });
-      if (initErr) { nabbitAlert('Payment error', initErr.message ?? 'Could not start the deposit.'); return; }
+      if (initErr) {
+        reportPaymentSheetError(initErr, 'payment_sheet_init', 'Wallet', amountCents);
+        nabbitAlert('Payment error', initErr.message ?? 'Could not start the deposit.');
+        return;
+      }
       const { error: payErr } = await presentPaymentSheet();
       if (payErr) {
+        reportPaymentSheetError(payErr, method === 'card' ? (Platform.OS === 'ios' ? 'apple_pay' : 'google_pay') : method, 'Wallet', amountCents);
         if (payErr.code !== 'Canceled') nabbitAlert('Payment not completed', payErr.message ?? 'Please try again.');
         return;
       }
@@ -113,6 +119,7 @@ export function WalletScreen() {
           : 'Funds are being added to your wallet.',
       );
     } catch (e: any) {
+      reportClientEvent({ errorCode: errorCodeOf(e, 'top_up_failed'), step: 'top_up', screen: 'Wallet', amountCents });
       nabbitAlert('Deposit failed', e?.message ?? 'Please try again.');
     } finally {
       setBusy(null);
@@ -134,7 +141,7 @@ export function WalletScreen() {
       'Refund unused balance',
       `Refund ${money(refundable)} back to ${refundDestination()}? Bonus credits stay in your wallet and cannot be refunded.`,
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: 'Cancel', style: 'cancel', onPress: () => reportClientEvent({ errorCode: 'canceled', step: 'refund', screen: 'Wallet', amountCents: refundable, outcome: 'canceled' }) },
         {
           text: 'Refund',
           onPress: async () => {
@@ -144,6 +151,7 @@ export function WalletScreen() {
               await load();
               nabbitAlert('Refund started', res.refundedCents ? `${money(res.refundedCents)} is on the way back.` : 'Your refund is being processed.');
             } catch (e: any) {
+              reportClientEvent({ errorCode: errorCodeOf(e, 'refund_failed'), step: 'refund', screen: 'Wallet', amountCents: refundable });
               nabbitAlert('Could not refund', friendlyMessage(e, 'Your wallet has no refundable balance right now.'));
             } finally {
               setBusy(null);
@@ -164,14 +172,21 @@ export function WalletScreen() {
           ...walletPaySheetOptions('payment'),
           paymentIntentClientSecret: res.clientSecret,
         });
-        if (initErr) throw new Error(initErr.message);
+        if (initErr) {
+          reportPaymentSheetError(initErr, 'payment_sheet_init', 'Wallet');
+          throw new Error(initErr.message);
+        }
         const { error: payErr } = await presentPaymentSheet();
-        if (payErr && payErr.code !== 'Canceled') throw new Error(payErr.message);
+        if (payErr) {
+          reportPaymentSheetError(payErr, 'payment_sheet', 'Wallet');
+          if (payErr.code !== 'Canceled') throw new Error(payErr.message);
+        }
         await load();
       } else {
         nabbitAlert('Repayment', 'Open Wallet again after the backend enables in-app repayment for this charge.');
       }
     } catch (e: any) {
+      reportClientEvent({ errorCode: errorCodeOf(e, 'repay_failed'), step: 'payment', screen: 'Wallet' });
       nabbitAlert('Could not start repayment', e?.message ?? 'Please try again.');
     } finally {
       setBusy(null);

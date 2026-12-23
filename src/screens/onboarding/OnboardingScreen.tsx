@@ -15,6 +15,7 @@ import { sellerApi } from '@/api/seller';
 import { ensureStripe, walletPaySheetOptions, cardDepositMethod } from '@/lib/stripePay';
 import { Colors, Spacing, Radius, FontSize } from '@/theme';
 import { nabbitAlert } from '@/components/NabbitModal';
+import { errorCodeOf, reportClientEvent, reportPaymentSheetError } from '@/lib/clientEvents';
 
 /**
  * Buyer onboarding — mirrors the web /onboarding flow step-for-step:
@@ -252,14 +253,17 @@ export function OnboardingScreen() {
         customerEphemeralKeySecret: intent.ephemeralKey,
       });
       if (initErr) {
+        reportPaymentSheetError(initErr, 'payment_sheet_init', 'Onboarding', amountCents);
         setError(initErr.message ?? 'Could not start payment.');
         return;
       }
       const { error: payErr } = await presentPaymentSheet();
-      if (payErr && payErr.code !== 'Canceled') {
-        setError(payErr.message ?? 'Payment was not completed.');
+      if (payErr) {
+        reportPaymentSheetError(payErr, 'payment_sheet', 'Onboarding', amountCents);
+        if (payErr.code !== 'Canceled') setError(payErr.message ?? 'Payment was not completed.');
       }
     } catch (e: any) {
+      reportClientEvent({ errorCode: errorCodeOf(e, 'top_up_failed'), step: 'top_up', screen: 'Onboarding', amountCents });
       setError(e.message ?? 'Could not start checkout. You can add funds later from Wallet.');
     } finally {
       setBuyingCents(null);
@@ -281,10 +285,18 @@ export function OnboardingScreen() {
         customerId: intent.customerId,
         customerEphemeralKeySecret: intent.ephemeralKey,
       });
-      if (initErr) { setError(initErr.message ?? 'Could not start card setup.'); return; }
+      if (initErr) {
+        reportPaymentSheetError(initErr, 'payment_sheet_init', 'Onboarding');
+        setError(initErr.message ?? 'Could not start card setup.');
+        return;
+      }
       const { error: payErr } = await presentPaymentSheet();
-      if (payErr && payErr.code !== 'Canceled') setError(payErr.message ?? 'Card was not saved.');
+      if (payErr) {
+        reportPaymentSheetError(payErr, 'payment_sheet', 'Onboarding');
+        if (payErr.code !== 'Canceled') setError(payErr.message ?? 'Card was not saved.');
+      }
     } catch (e: any) {
+      reportClientEvent({ errorCode: errorCodeOf(e, 'card_setup_failed'), step: 'payment_sheet', screen: 'Onboarding' });
       setError(e.message ?? 'Could not save a card right now.');
     } finally {
       setBuyingCents(null);

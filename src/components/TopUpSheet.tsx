@@ -9,6 +9,7 @@ import { walletApi, type BonusOffer, type CashAppStatus } from '@/api/wallet';
 import { ensureStripe, walletPaySheetOptions, cardDepositMethod } from '@/lib/stripePay';
 import { formatMoney } from '@/lib/money';
 import { friendlyMessage } from '@/lib/friendlyError';
+import { errorCodeOf, reportClientEvent, reportPaymentSheetError } from '@/lib/clientEvents';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Colors, FontSize, Spacing, Radius } from '@/theme';
 
@@ -97,11 +98,13 @@ export function TopUpSheet({
         googlePay: method === 'card' && Platform.OS === 'android' ? { merchantCountryCode: 'US', testEnv: __DEV__ } : undefined,
       });
       if (initErr) {
+        reportPaymentSheetError(initErr, 'payment_sheet_init', 'TopUpSheet', amountCents);
         nabbitAlert('Payment error', initErr.message ?? 'Could not start the deposit.');
         return;
       }
       const { error: payErr } = await presentPaymentSheet();
       if (payErr) {
+        reportPaymentSheetError(payErr, method === 'cashapp' ? 'cashapp' : (Platform.OS === 'ios' ? 'apple_pay' : 'google_pay'), 'TopUpSheet', amountCents);
         if (payErr.code !== 'Canceled') nabbitAlert('Payment not completed', payErr.message ?? 'Please try again.');
         return;
       }
@@ -110,6 +113,7 @@ export function TopUpSheet({
       onClose();
       nabbitAlert('Deposit received', 'Funds are being added to your wallet.');
     } catch (e) {
+      reportClientEvent({ errorCode: errorCodeOf(e, 'top_up_failed'), step: 'top_up', screen: 'TopUpSheet', amountCents });
       nabbitAlert('Deposit failed', friendlyMessage(e));
     } finally {
       setBusy(false);

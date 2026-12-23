@@ -99,7 +99,13 @@ function asBonusOffer(raw: any): BonusOffer | null {
   const example = Array.isArray(raw.examples) ? raw.examples[0] : null;
   const bonusCents = Number(example?.bonus_cents ?? raw.bonusCents ?? 0);
   const percent = Number(raw.percent ?? raw.bonusPercent ?? raw.bonus_percent ?? 0);
-  const endsAt = raw.endsAt ?? raw.expiresAt ?? raw.ends_at ?? raw.endDate ?? raw.end_date ?? null;
+  const endsAt = typeof raw.ends_at === 'string' ? raw.ends_at
+    : typeof raw.endsAt === 'string' ? raw.endsAt
+    : null;
+  if (endsAt) {
+    const endsMs = Date.parse(endsAt);
+    if (!Number.isNaN(endsMs) && endsMs < Date.now()) return null;
+  }
   if (!raw.enabled && bonusCents <= 0 && !(percent > 0)) return null;
   if (!example && bonusCents <= 0 && !(raw.tiers?.length) && !(percent > 0)) return null;
   return {

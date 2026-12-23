@@ -11,6 +11,7 @@ import { nabbitAlert } from '@/components/NabbitModal';
 import { walletApi, type SavedCard } from '@/api/wallet';
 import { ensureStripe, walletPaySheetOptions } from '@/lib/stripePay';
 import { friendlyMessage } from '@/lib/friendlyError';
+import { errorCodeOf, reportClientEvent, reportPaymentSheetError } from '@/lib/clientEvents';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Colors, FontSize, Spacing, Radius } from '@/theme';
 
@@ -60,11 +61,20 @@ export function SavedCardsScreen() {
         customerId: intent.customerId,
         customerEphemeralKeySecret: intent.ephemeralKey,
       });
-      if (initErr) throw new Error(initErr.message);
+      if (initErr) {
+        reportPaymentSheetError(initErr, 'payment_sheet_init', 'SavedCards');
+        nabbitAlert('Could not add card', initErr.message ?? 'Please try again.');
+        return;
+      }
       const { error: payErr } = await presentPaymentSheet();
-      if (payErr && payErr.code !== 'Canceled') throw new Error(payErr.message);
+      if (payErr) {
+        reportPaymentSheetError(payErr, 'payment_sheet', 'SavedCards');
+        if (payErr.code !== 'Canceled') nabbitAlert('Could not add card', payErr.message ?? 'Please try again.');
+        return;
+      }
       await load();
     } catch (e: any) {
+      reportClientEvent({ errorCode: errorCodeOf(e, 'card_setup_failed'), step: 'payment_sheet', screen: 'SavedCards' });
       nabbitAlert('Could not add card', friendlyMessage(e));
     } finally {
       setBusy(false);
