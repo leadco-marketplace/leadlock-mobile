@@ -22,6 +22,9 @@ const CODE_MESSAGES: Record<string, string> = {
   phone_in_use: 'That phone number is already on an account.',
   too_many_requests: 'Too many attempts. Please wait a moment and try again.',
   rate_limited: 'Too many attempts. Please wait a moment and try again.',
+  account_on_hold: 'Your account is on hold. Open the hold screen to repay or contact support.',
+  dispute_hold: 'Your account is on hold. Open the hold screen to repay or contact support.',
+  already_sold: 'This lead was just sold to another buyer. You were not charged.',
 };
 
 export function friendlyError(code?: string | null): FriendlyError {

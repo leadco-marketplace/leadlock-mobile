@@ -20,12 +20,21 @@ import { Colors, FontSize, Spacing, Radius, Shadow } from '@/theme';
 import { useTheme }      from '@/contexts/ThemeContext';
 import { useAuth }       from '@/contexts/AuthContext';
 import { nabbitAlert } from '@/components/NabbitModal';
+import { friendlyMessage } from '@/lib/friendlyError';
 import { errorCodeOf, reportClientEvent, reportPaymentSheetError } from '@/lib/clientEvents';
 
 // LayoutAnimation is enabled by default on iOS; Android needs the experimental
 // flag (guarded — it's a no-op on the new architecture where it's always on).
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
+}
+
+function leadUnlockFailureMessage(st: { status?: string; failureReason?: string | null; failure_reason?: string | null; leadGone?: boolean }): string {
+  const reason = String(st.failureReason ?? st.failure_reason ?? '');
+  if (st.status === 'refunded' || st.leadGone || /refund|finalize_failed|already_sold/i.test(reason)) {
+    return 'This lead could not be unlocked. Your payment was refunded.';
+  }
+  return 'Payment was not completed. You were not charged.';
 }
 
 // Route params this screen accepts (from push-notification tap or deep link)
@@ -396,9 +405,9 @@ export function LiveFeedScreen({
     } catch (e: any) {
       if (e.message === 'insufficient_credits') {
         setModalLead(lead);
-      } else if (e.message === 'already_sold') {
+      } else if (e.code === 'already_sold' || e.message === 'already_sold') {
         markSold(lead.id);
-        nabbitAlert('Lead just sold', 'Another buyer purchased this lead a moment before you.');
+        nabbitAlert('Lead just sold', 'This lead was just sold to another buyer. You were not charged.');
         load(true);
       } else {
         nabbitAlert('Could not unlock', e.message ?? 'Something went wrong. Please try again.');
@@ -426,7 +435,7 @@ export function LiveFeedScreen({
           }
           if (st.status === 'paid') { paid = true; break; }
           if (st.status === 'failed') {
-            nabbitAlert('Cash App payment not completed', 'Cash App payment was not completed. You were not charged.');
+            nabbitAlert('Lead not unlocked', leadUnlockFailureMessage(st));
             return;
           }
         } catch { /* webhook may still be catching up */ }
@@ -532,7 +541,7 @@ export function LiveFeedScreen({
           if (st.status === 'paid') { paid = true; break; }
           if (st.status === 'failed') {
             reportClientEvent({ errorCode: st.failureReason || 'payment_failed', step: 'payment', screen: 'LiveFeed', amountCents: intent.amountCents });
-            nabbitAlert('Payment failed', st.failureReason ?? 'Please try another card.');
+            nabbitAlert('Lead not unlocked', leadUnlockFailureMessage(st));
             return;
           }
         } catch { /* webhook may still be catching up */ }
@@ -545,9 +554,9 @@ export function LiveFeedScreen({
       }
       navigation.dispatch(StackActions.push('LeadDetail', { leadId: lead.id, purchaseId: intent.purchaseId, justPurchased: true }));
     } catch (ce: any) {
-      if (ce.message === 'already_sold' || ce.message === 'already_purchased') {
+      if (ce.code === 'already_sold' || ce.message === 'already_sold' || ce.code === 'already_purchased' || ce.message === 'already_purchased') {
         markSold(lead.id);
-        nabbitAlert('Lead just sold', 'Another buyer purchased this lead a moment before you.');
+        nabbitAlert('Lead just sold', 'This lead was just sold to another buyer. You were not charged.');
         load(true);
       } else if (ce.message === 'card_intro_exhausted') {
         nabbitAlert(
@@ -563,9 +572,11 @@ export function LiveFeedScreen({
       } else if (kind === 'cashapp' && /method|cashapp|unsupported|not_supported/i.test(String(ce?.code ?? ce?.message ?? ''))) {
         setCashAppOk(false);
         nabbitAlert('Cash App Pay unavailable', 'Cash App Pay is not available for lead checkout yet. Pay with Apple Pay, Google Pay, or a card.');
+      } else if (ce.code === 'account_on_hold' || ce.code === 'dispute_hold' || ce.message === 'account_on_hold' || ce.message === 'dispute_hold') {
+        return;
       } else {
         reportClientEvent({ errorCode: errorCodeOf(ce, 'payment_failed'), step: 'payment', screen: 'LiveFeed', amountCents: lead.buyer_price_cents ?? lead.price_cents });
-        nabbitAlert('Payment error', ce.message ?? 'Something went wrong. Please try again.');
+        nabbitAlert('Payment error', friendlyMessage(ce, 'Something went wrong. Please try again.'));
       }
     }
   }

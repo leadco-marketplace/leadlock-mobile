@@ -39,8 +39,12 @@ export const leadPaymentsApi = {
       body: JSON.stringify(method ? { method } : {}),
     }),
 
-  pollCardIntent: (leadId: string, purchaseId: string) =>
-    request<CardIntentStatus>(`/api/leads/${leadId}/card-intent?purchaseId=${encodeURIComponent(purchaseId)}`),
+  pollCardIntent: async (leadId: string, purchaseId: string) => {
+    const raw = await request<CardIntentStatus & { failure_reason?: string | null }>(
+      `/api/leads/${leadId}/card-intent?purchaseId=${encodeURIComponent(purchaseId)}`,
+    );
+    return { ...raw, failureReason: raw.failureReason ?? raw.failure_reason ?? null };
+  },
 
   unlockWithWallet: (leadId: string) =>
     request<{ success: boolean; purchase_id: string }>(`/api/leads/${leadId}/unlock`, { method: 'POST' }),

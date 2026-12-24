@@ -169,6 +169,7 @@ export function TopUpSheet({
           ...paymentSheetCustomer(intent),
           applePay: undefined,
           googlePay: undefined,
+          allowsDelayedPaymentMethods: false,
         });
         if (initErr) {
           reportPaymentSheetError(initErr, 'payment_sheet_init', 'TopUpSheet', amountCents);
@@ -188,7 +189,9 @@ export function TopUpSheet({
       onClose();
       nabbitAlert('Deposit received', 'Funds are being added to your wallet.');
     } catch (e) {
-      reportClientEvent({ errorCode: errorCodeOf(e, 'top_up_failed'), step: 'top_up', screen: 'TopUpSheet', amountCents });
+      const code = errorCodeOf(e, 'top_up_failed');
+      reportClientEvent({ errorCode: code, step: 'top_up', screen: 'TopUpSheet', amountCents });
+      if (code === 'account_on_hold' || code === 'dispute_hold') return;
       nabbitAlert('Deposit failed', friendlyMessage(e));
     } finally {
       if (!pendingSecret.current) setBusy(false);

@@ -26,7 +26,7 @@ export function AccountHoldScreen() {
         </Text>
         <Button
           label="Repay"
-          onPress={() => { openExternal(`${BASE}/account/repay-chargeback`); }}
+          onPress={() => { openExternal(`${BASE}/account-hold`); }}
           fullWidth
         />
         <Button
