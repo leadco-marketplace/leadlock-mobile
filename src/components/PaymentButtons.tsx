@@ -66,8 +66,8 @@ export function PaymentButtons({
             opacity: blocked ? 0.5 : 1,
           }}
         >
-          <View style={{ width: 22, height: 22, borderRadius: 6, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' }}>
-            <Text style={{ color: '#00D64F', fontWeight: '900', fontSize: 14 }}>$</Text>
+          <View style={{ width: 24, height: 24, borderRadius: 7, backgroundColor: '#00D64F', borderWidth: 1.5, borderColor: '#000', alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={{ color: '#fff', fontWeight: '900', fontSize: 15, marginTop: -1 }}>$</Text>
           </View>
           <Text style={{ color: '#000', fontWeight: '800', fontSize: FontSize.md }}>Cash App Pay</Text>
         </TouchableOpacity>

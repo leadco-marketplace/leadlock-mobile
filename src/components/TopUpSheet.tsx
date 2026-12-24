@@ -6,7 +6,7 @@ import { Button } from '@/components/Button';
 import { PaymentButtons } from '@/components/PaymentButtons';
 import { nabbitAlert } from '@/components/NabbitModal';
 import { walletApi, type BonusOffer, type CashAppStatus } from '@/api/wallet';
-import { ensureStripe, walletPaySheetOptions, cardDepositMethod, waitForPaymentIntent, cashAppFailureMessage, platformPayParams } from '@/lib/stripePay';
+import { ensureStripe, walletPaySheetOptions, cardDepositMethod, waitForPaymentIntent, cashAppFailureMessage, platformPayParams, paymentSheetCustomer } from '@/lib/stripePay';
 import { formatMoney } from '@/lib/money';
 import { friendlyMessage } from '@/lib/friendlyError';
 import { errorCodeOf, reportClientEvent, reportPaymentSheetError } from '@/lib/clientEvents';
@@ -166,6 +166,7 @@ export function TopUpSheet({
         const { error: initErr } = await initPaymentSheet({
           ...walletPaySheetOptions('payment'),
           paymentIntentClientSecret: intent.clientSecret,
+          ...paymentSheetCustomer(intent),
           applePay: undefined,
           googlePay: undefined,
         });

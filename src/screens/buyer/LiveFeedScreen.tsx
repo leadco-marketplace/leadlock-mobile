@@ -8,7 +8,7 @@ import { supabase } from '@/lib/supabase';
 import { leadsApi, paymentsApi, preferencesApi, Lead, Preference, BuyerLocation } from '@/lib/api';
 import { walletApi, type BonusOffer } from '@/api/wallet';
 import { leadPaymentsApi } from '@/api/payments';
-import { ensureStripe, walletPaySheetOptions, platformPayParams } from '@/lib/stripePay';
+import { ensureStripe, walletPaySheetOptions, platformPayParams, paymentSheetCustomer } from '@/lib/stripePay';
 import { useStripe } from '@stripe/stripe-react-native';
 import * as Haptics from 'expo-haptics';
 import { SkeletonList } from '@/components/Skeleton';
@@ -496,8 +496,7 @@ export function LiveFeedScreen({
       } else {
       const { error: initErr } = await initPaymentSheet({
         ...walletPaySheetOptions('payment'),
-        customerId: intent.customerId,
-        customerEphemeralKeySecret: intent.ephemeralKey,
+        ...paymentSheetCustomer(intent),
         paymentIntentClientSecret: intent.clientSecret,
         applePay: undefined,
         googlePay: undefined,

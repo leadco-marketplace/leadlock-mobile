@@ -11,7 +11,7 @@ import { RoleEnableCard } from '@/components/RoleEnableCard';
 import { useAuth } from '@/contexts/AuthContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import { walletApi, type BonusOffer, type CashAppStatus, type SavedCard, type WalletHistoryItem } from '@/api/wallet';
-import { ensureStripe, walletPaySheetOptions, cardDepositMethod, waitForPaymentIntent, cashAppFailureMessage } from '@/lib/stripePay';
+import { ensureStripe, walletPaySheetOptions, cardDepositMethod, waitForPaymentIntent, cashAppFailureMessage, paymentSheetCustomer } from '@/lib/stripePay';
 import { Colors, FontSize, Spacing, Radius } from '@/theme';
 import { nabbitAlert } from '@/components/NabbitModal';
 
@@ -130,8 +130,7 @@ export function WalletScreen() {
       const { error: initErr } = await initPaymentSheet({
         ...walletPaySheetOptions('payment'),
         paymentIntentClientSecret: intent.clientSecret,
-        customerId: intent.customerId,
-        customerEphemeralKeySecret: intent.ephemeralKey,
+        ...paymentSheetCustomer(intent),
         allowsDelayedPaymentMethods: method === 'bank',
         applePay: method === 'card' && Platform.OS === 'ios' ? { merchantCountryCode: 'US' } : undefined,
         googlePay: method === 'card' && Platform.OS === 'android' ? { merchantCountryCode: 'US', testEnv: __DEV__ } : undefined,

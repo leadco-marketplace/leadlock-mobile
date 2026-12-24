@@ -150,7 +150,18 @@ export const walletApi = {
   cashAppStatus: () => request<CashAppStatus>('/api/wallet/cashapp-status'),
 
   depositIntent: (amountCents: number, method: DepositMethod) =>
-    request<{ clientSecret: string; publishableKey: string | null; purchaseId: string; customerId?: string; ephemeralKey?: string }>(
+    request<{
+      clientSecret: string;
+      publishableKey: string | null;
+      purchaseId: string;
+      customerId?: string;
+      customer_id?: string;
+      ephemeralKey?: string;
+      ephemeral_key?: string;
+      customerEphemeralKeySecret?: string;
+      customerSessionClientSecret?: string;
+      customer_session_client_secret?: string;
+    }>(
       '/api/wallet/deposit-intent',
       { method: 'POST', body: JSON.stringify({ amountCents, method }) },
     ),

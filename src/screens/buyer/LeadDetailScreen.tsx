@@ -245,14 +245,15 @@ function CallPanel({ purchaseId, hasAlt }: { purchaseId: string; hasAlt?: boolea
         >
           <Text style={callStyles.callBtnText}>📞  Call Customer Now</Text>
         </TouchableOpacity>
-        <Text style={[callStyles.hint, { color: Colors.muted }]}>
+        <Text style={[callStyles.hint, callStyles.hintFull, { color: Colors.muted }]}>
           Calling from your registered phone? You'll connect directly.
         </Text>
-        <Text style={[callStyles.hint, { color: Colors.muted }]}>
-          Calling from another number? Enter code{' '}
-          <Text style={{ fontWeight: '800', color: Colors.accent, fontSize: FontSize.lg, letterSpacing: 2 }}>{callCode}</Text>
-          {' '}when asked.
+        <Text style={[callStyles.hint, callStyles.hintFull, { color: Colors.muted }]}>
+          Calling from another number? Enter this code when asked.
         </Text>
+        <View style={callStyles.codePill} accessibilityLabel={`Call code ${callCode}`}>
+          <Text style={callStyles.codeText}>{callCode}</Text>
+        </View>
       </View>
     );
   }
@@ -459,10 +460,13 @@ const callStyles = StyleSheet.create({
     backgroundColor: Colors.panel2,
     borderRadius: Radius.lg,
     padding: Spacing.md,
+    paddingBottom: Spacing.lg,
     borderWidth: 1,
     borderColor: 'rgba(129,140,248,0.30)',
     gap: Spacing.sm,
     alignItems: 'flex-start',
+    alignSelf: 'stretch',
+    overflow: 'visible',
   },
   sectionLabel: {
     fontSize: FontSize.sm,
@@ -521,7 +525,26 @@ const callStyles = StyleSheet.create({
     alignItems: 'center',
   },
   callBtnText: { fontSize: FontSize.base, fontWeight: '700', color: '#fff' },
-  hint: { fontSize: FontSize.xs, color: Colors.muted, lineHeight: 17 },
+  hint: { fontSize: FontSize.sm, color: Colors.muted, lineHeight: 20 },
+  hintFull: { alignSelf: 'stretch' },
+  codePill: {
+    alignSelf: 'stretch',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: Spacing.md,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: Colors.accent,
+    backgroundColor: 'rgba(59,130,246,0.14)',
+  },
+  codeText: {
+    color: Colors.accent,
+    fontSize: FontSize.xl,
+    fontWeight: '800',
+    letterSpacing: 6,
+    fontVariant: ['tabular-nums'],
+  },
   refreshBtn: {
     alignSelf: 'stretch',
     alignItems: 'center',

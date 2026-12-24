@@ -84,6 +84,36 @@ export function cashAppFailureMessage(error?: { code?: string; message?: string 
     : 'Cash App payment was not completed. Your wallet was not changed.';
 }
 
+type CustomerIntent = {
+  customerId?: string | null;
+  customer_id?: string | null;
+  ephemeralKey?: string | null;
+  ephemeral_key?: string | null;
+  customerEphemeralKeySecret?: string | null;
+  customer_ephemeral_key_secret?: string | null;
+  customerSessionClientSecret?: string | null;
+  customer_session_client_secret?: string | null;
+};
+
+/** PaymentSheet customer fields. Omit them when the server did not return a key. */
+export function paymentSheetCustomer(intent: CustomerIntent | null | undefined): {
+  customerId?: string;
+  customerEphemeralKeySecret?: string;
+  customerSessionClientSecret?: string;
+} {
+  if (!intent) return {};
+  const customerId = intent.customerId || intent.customer_id || undefined;
+  const session = intent.customerSessionClientSecret || intent.customer_session_client_secret || undefined;
+  const ephemeral = intent.customerEphemeralKeySecret
+    || intent.customer_ephemeral_key_secret
+    || intent.ephemeralKey
+    || intent.ephemeral_key
+    || undefined;
+  if (session) return { ...(customerId ? { customerId } : {}), customerSessionClientSecret: session };
+  if (customerId && ephemeral) return { customerId, customerEphemeralKeySecret: ephemeral };
+  return {};
+}
+
 export function cardDepositMethod(): 'applepay' | 'googlepay' {
   return Platform.OS === 'ios' ? 'applepay' : 'googlepay';
 }
