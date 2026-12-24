@@ -154,11 +154,16 @@ export type CardIntent = {
   purchaseId:     string;
   amountCents:    number;
   introRemaining?: number;
+  method?: string;
+  paymentIntentId?: string;
 };
 
 export const paymentsApi = {
-  createCardIntent: (leadId: string) =>
-    request<CardIntent>(`/api/leads/${leadId}/card-intent`, { method: 'POST' }),
+  createCardIntent: (leadId: string, method?: 'card' | 'cashapp') =>
+    request<CardIntent>(`/api/leads/${leadId}/card-intent`, {
+      method: 'POST',
+      body: JSON.stringify(method ? { method } : {}),
+    }),
 };
 
 // ── Lead Rating ───────────────────────────────────────────────────────────────

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, FlatList, StyleSheet, ActivityIndicator, TouchableOpacity, LayoutAnimation, Platform, UIManager } from 'react-native';
+import { View, Text, FlatList, StyleSheet, ActivityIndicator, TouchableOpacity, LayoutAnimation, Platform, UIManager, AppState } from 'react-native';
 import * as Location from 'expo-location';
 import { useNavigation, useRoute, RouteProp, useFocusEffect } from '@react-navigation/native';
 import { notificationEvents } from '@/lib/notificationEvents';
@@ -50,7 +50,7 @@ export function LiveFeedScreen({
   onSegment?: (segment: BuySegment) => void;
 } = {}) {
   const { profile, refreshProfile, isGuest, signOut, exitGuestToSignup } = useAuth();
-  const { initPaymentSheet, presentPaymentSheet, confirmPlatformPayPayment } = useStripe();
+  const { initPaymentSheet, presentPaymentSheet, confirmPlatformPayPayment, confirmPayment, retrievePaymentIntent } = useStripe();
   const navigation  = useNavigation<any>();
   const route       = useRoute<RouteProp<{ LiveFeed: LiveFeedRouteParams }, 'LiveFeed'>>();
 
@@ -60,6 +60,10 @@ export function LiveFeedScreen({
   const [loading,       setLoading]      = useState(true);
   const [refreshing,    setRefreshing]   = useState(false);
   const [unlocking,     setUnlocking]    = useState<string | null>(null);
+  const [confirmingPurchase, setConfirmingPurchase] = useState(false);
+  const [cashAppOk, setCashAppOk] = useState(true);
+  const pendingCashApp = useRef<{ lead: Lead; purchaseId: string; clientSecret: string } | null>(null);
+  const finishingCashApp = useRef(false);
   const [error,         setError]        = useState<string | null>(null);
   const [buyerLocation, setBuyerLocation] = useState<BuyerLocation>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
@@ -405,10 +409,77 @@ export function LiveFeedScreen({
     }
   }
 
-  async function tryCardPurchase(lead: Lead, kind: 'wallet' | 'card' = 'card') {
+  async function finishCashAppPurchase(lead: Lead, purchaseId: string) {
+    if (finishingCashApp.current) return;
+    finishingCashApp.current = true;
+    setConfirmingPurchase(true);
     try {
-      const intent = await paymentsApi.createCardIntent(lead.id);
+      let paid = false;
+      for (let i = 0; i < 16; i++) {
+        try {
+          const st = await leadPaymentsApi.pollCardIntent(lead.id, purchaseId);
+          if (st.leadGone || st.status === 'refunded') {
+            markSold(lead.id);
+            nabbitAlert('Lead just sold', st.message ?? 'Another buyer purchased this lead a moment before you. Your payment was refunded.');
+            load(true);
+            return;
+          }
+          if (st.status === 'paid') { paid = true; break; }
+          if (st.status === 'failed') {
+            nabbitAlert('Cash App payment not completed', 'Cash App payment was not completed. You were not charged.');
+            return;
+          }
+        } catch { /* webhook may still be catching up */ }
+        await new Promise((r) => setTimeout(r, 800));
+      }
+      await refreshProfile();
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      if (!paid) nabbitAlert('Payment received', 'We are unlocking your lead now.');
+      navigation.dispatch(StackActions.push('LeadDetail', { leadId: lead.id, purchaseId, justPurchased: true }));
+    } finally {
+      pendingCashApp.current = null;
+      finishingCashApp.current = false;
+      setConfirmingPurchase(false);
+    }
+  }
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      const pending = pendingCashApp.current;
+      if (state !== 'active' || !pending || finishingCashApp.current) return;
+      retrievePaymentIntent(pending.clientSecret).then(({ paymentIntent }) => {
+        if (paymentIntent?.status === 'Succeeded' || paymentIntent?.status === 'Processing') {
+          finishCashAppPurchase(pending.lead, pending.purchaseId).catch(() => {});
+        }
+      }).catch(() => {});
+    });
+    return () => sub.remove();
+  }, []);
+
+  async function tryCardPurchase(lead: Lead, kind: 'wallet' | 'card' | 'cashapp' = 'card') {
+    try {
+      const intent = await paymentsApi.createCardIntent(lead.id, kind === 'cashapp' ? 'cashapp' : undefined);
+      if (kind === 'cashapp' && intent.method !== 'cashapp') {
+        setCashAppOk(false);
+        nabbitAlert('Cash App Pay unavailable', 'Cash App Pay is not available for lead checkout yet. Pay with Apple Pay, Google Pay, or a card.');
+        return;
+      }
       await ensureStripe(intent.publishableKey);
+
+      if (kind === 'cashapp') {
+        pendingCashApp.current = { lead, purchaseId: intent.purchaseId, clientSecret: intent.clientSecret };
+        setConfirmingPurchase(true);
+        const { error: cashErr } = await confirmPayment(intent.clientSecret, { paymentMethodType: 'CashApp' });
+        if (cashErr) {
+          pendingCashApp.current = null;
+          setConfirmingPurchase(false);
+          reportPaymentSheetError(cashErr, 'cashapp', 'LiveFeed', intent.amountCents);
+          nabbitAlert('Cash App payment not completed', 'Cash App payment was not completed. You were not charged.');
+          return;
+        }
+        await finishCashAppPurchase(lead, intent.purchaseId);
+        return;
+      }
 
       if (kind === 'wallet') {
         const { error: walletErr } = await confirmPlatformPayPayment(
@@ -490,6 +561,9 @@ export function LiveFeedScreen({
             { text: 'Open wallet', onPress: () => navigation.navigate('Wallet') },
           ],
         );
+      } else if (kind === 'cashapp' && /method|cashapp|unsupported|not_supported/i.test(String(ce?.code ?? ce?.message ?? ''))) {
+        setCashAppOk(false);
+        nabbitAlert('Cash App Pay unavailable', 'Cash App Pay is not available for lead checkout yet. Pay with Apple Pay, Google Pay, or a card.');
       } else {
         reportClientEvent({ errorCode: errorCodeOf(ce, 'payment_failed'), step: 'payment', screen: 'LiveFeed', amountCents: lead.buyer_price_cents ?? lead.price_cents });
         nabbitAlert('Payment error', ce.message ?? 'Something went wrong. Please try again.');
@@ -586,6 +660,12 @@ export function LiveFeedScreen({
         </View>
       )}
 
+      {confirmingPurchase ? (
+        <View style={styles.errorBanner}>
+          <Text style={{ color: Colors.foreground, fontWeight: '700' }}>Confirming your purchase…</Text>
+        </View>
+      ) : null}
+
       <FlatList
         ref={flatListRef}
         style={{ flex: 1 }}
@@ -641,6 +721,7 @@ export function LiveFeedScreen({
       visible={modalLead !== null}
       walletCents={profile?.credits_cents ?? 0}
       bonusTitle={bonusOffer ? (bonusOffer.title || 'Deposit and get a bonus') : null}
+      showCashApp={cashAppOk}
       onCancel={() => setModalLead(null)}
       onConfirm={() => {
         const lead = modalLead!;

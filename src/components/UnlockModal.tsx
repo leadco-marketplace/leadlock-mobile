@@ -14,7 +14,8 @@ interface UnlockModalProps {
   onConfirm: () => void;
   walletCents?: number;
   bonusTitle?: string | null;
-  onPayCard?: (kind: 'wallet' | 'card') => void;
+  onPayCard?: (kind: 'wallet' | 'card' | 'cashapp') => void;
+  showCashApp?: boolean;
   onDepositBonus?: () => void;
 }
 
@@ -32,7 +33,7 @@ function onBoard(dateStr: string | null | undefined) {
 }
 
 export function UnlockModal({
-  lead, visible, onCancel, onConfirm, walletCents = 0, bonusTitle, onPayCard, onDepositBonus,
+  lead, visible, onCancel, onConfirm, walletCents = 0, bonusTitle, onPayCard, onDepositBonus, showCashApp = true,
 }: UnlockModalProps) {
   const [accepted, setAccepted] = useState(false);
   const [ackedStale, setAckedStale] = useState(false);
@@ -262,6 +263,13 @@ export function UnlockModal({
                 setAccepted(false);
                 setAckedStale(false);
                 onPayCard('wallet');
+              }}
+              showCashApp={showCashApp}
+              onCashApp={() => {
+                if (!accepted || (requiresAck && !ackedStale) || !onPayCard) return;
+                setAccepted(false);
+                setAckedStale(false);
+                onPayCard('cashapp');
               }}
               onCard={() => handleCard()}
             />
