@@ -8,7 +8,7 @@ import { supabase } from '@/lib/supabase';
 import { leadsApi, paymentsApi, preferencesApi, Lead, Preference, BuyerLocation } from '@/lib/api';
 import { walletApi, type BonusOffer } from '@/api/wallet';
 import { leadPaymentsApi } from '@/api/payments';
-import { ensureStripe, walletPaySheetOptions } from '@/lib/stripePay';
+import { ensureStripe, walletPaySheetOptions, platformPayParams } from '@/lib/stripePay';
 import { useStripe } from '@stripe/stripe-react-native';
 import * as Haptics from 'expo-haptics';
 import { SkeletonList } from '@/components/Skeleton';
@@ -50,7 +50,7 @@ export function LiveFeedScreen({
   onSegment?: (segment: BuySegment) => void;
 } = {}) {
   const { profile, refreshProfile, isGuest, signOut, exitGuestToSignup } = useAuth();
-  const { initPaymentSheet, presentPaymentSheet } = useStripe();
+  const { initPaymentSheet, presentPaymentSheet, confirmPlatformPayPayment } = useStripe();
   const navigation  = useNavigation<any>();
   const route       = useRoute<RouteProp<{ LiveFeed: LiveFeedRouteParams }, 'LiveFeed'>>();
 
@@ -391,7 +391,7 @@ export function LiveFeedScreen({
       navigation.dispatch(StackActions.push('LeadDetail', { leadId: lead.id, purchaseId: purchase_id, justPurchased: true }));
     } catch (e: any) {
       if (e.message === 'insufficient_credits') {
-        await tryCardPurchase(lead);
+        setModalLead(lead);
       } else if (e.message === 'already_sold') {
         markSold(lead.id);
         nabbitAlert('Lead just sold', 'Another buyer purchased this lead a moment before you.');
@@ -405,18 +405,31 @@ export function LiveFeedScreen({
     }
   }
 
-  async function tryCardPurchase(lead: Lead) {
+  async function tryCardPurchase(lead: Lead, kind: 'wallet' | 'card' = 'card') {
     try {
       const intent = await paymentsApi.createCardIntent(lead.id);
       await ensureStripe(intent.publishableKey);
 
+      if (kind === 'wallet') {
+        const { error: walletErr } = await confirmPlatformPayPayment(
+          intent.clientSecret,
+          platformPayParams(intent.amountCents, 'Nabbit Marketplace'),
+        );
+        if (walletErr) {
+          reportPaymentSheetError(walletErr, 'platform_pay', 'LiveFeed', intent.amountCents);
+          if (walletErr.code !== 'Canceled') {
+            nabbitAlert('Payment not completed', walletErr.message ?? 'Please try again.');
+          }
+          return;
+        }
+      } else {
       const { error: initErr } = await initPaymentSheet({
         ...walletPaySheetOptions('payment'),
         customerId: intent.customerId,
         customerEphemeralKeySecret: intent.ephemeralKey,
         paymentIntentClientSecret: intent.clientSecret,
-        applePay: { merchantCountryCode: 'US' },
-        googlePay: Platform.OS === 'android' ? { merchantCountryCode: 'US', testEnv: __DEV__ } : undefined,
+        applePay: undefined,
+        googlePay: undefined,
         allowsDelayedPaymentMethods: false,
       });
       if (initErr) {
@@ -427,11 +440,12 @@ export function LiveFeedScreen({
 
       const { error: payErr } = await presentPaymentSheet();
       if (payErr) {
-        reportPaymentSheetError(payErr, Platform.OS === 'ios' ? 'apple_pay' : 'google_pay', 'LiveFeed', intent.amountCents);
+        reportPaymentSheetError(payErr, 'card', 'LiveFeed', intent.amountCents);
         if (payErr.code !== 'Canceled') {
           nabbitAlert('Payment not completed', payErr.message ?? 'Please try again.');
         }
         return;
+      }
       }
 
       selfPurchasedRef.current.add(lead.id);
@@ -633,10 +647,10 @@ export function LiveFeedScreen({
         setModalLead(null);
         proceedUnlock(lead);
       }}
-      onPayCard={() => {
+      onPayCard={(kind) => {
         const lead = modalLead!;
         setModalLead(null);
-        tryCardPurchase(lead);
+        tryCardPurchase(lead, kind);
       }}
       onDepositBonus={() => {
         setModalLead(null);

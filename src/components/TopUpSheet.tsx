@@ -1,12 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Modal, View, Text, TextInput, TouchableOpacity, StyleSheet, Pressable, Platform, ActivityIndicator } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Modal, View, Text, TextInput, TouchableOpacity, StyleSheet, Pressable, AppState } from 'react-native';
 import { useStripe } from '@stripe/stripe-react-native';
 import * as Haptics from 'expo-haptics';
-import { LinearGradient } from 'expo-linear-gradient';
 import { Button } from '@/components/Button';
+import { PaymentButtons } from '@/components/PaymentButtons';
 import { nabbitAlert } from '@/components/NabbitModal';
 import { walletApi, type BonusOffer, type CashAppStatus } from '@/api/wallet';
-import { ensureStripe, walletPaySheetOptions, cardDepositMethod, waitForPaymentIntent, cashAppFailureMessage } from '@/lib/stripePay';
+import { ensureStripe, walletPaySheetOptions, cardDepositMethod, waitForPaymentIntent, cashAppFailureMessage, platformPayParams } from '@/lib/stripePay';
 import { formatMoney } from '@/lib/money';
 import { friendlyMessage } from '@/lib/friendlyError';
 import { errorCodeOf, reportClientEvent, reportPaymentSheetError } from '@/lib/clientEvents';
@@ -38,13 +38,15 @@ export function TopUpSheet({
   onDeposited: () => void;
 }) {
   useTheme();
-  const { initPaymentSheet, presentPaymentSheet, confirmPayment, retrievePaymentIntent } = useStripe();
+  const { initPaymentSheet, presentPaymentSheet, confirmPayment, confirmPlatformPayPayment, retrievePaymentIntent } = useStripe();
   const [offer, setOffer] = useState<BonusOffer | null>(null);
   const [status, setStatus] = useState<CashAppStatus | null>(null);
   const [selected, setSelected] = useState(10000);
   const [custom, setCustom] = useState('');
-  const [method, setMethod] = useState<'card' | 'cashapp'>('card');
   const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const pendingSecret = useRef<string | null>(null);
+  const finishing = useRef(false);
 
   useEffect(() => {
     if (!visible) return;
@@ -67,68 +69,119 @@ export function TopUpSheet({
     ? ends.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
     : null;
 
-  async function pay() {
+  function guardAmount(): boolean {
     if (amountCents < 2000) {
       nabbitAlert('Minimum deposit', 'The minimum deposit is $20.');
-      return;
+      return false;
     }
     if (amountCents > 2_000_000) {
       nabbitAlert('Maximum deposit', 'The maximum single deposit is $20,000.');
-      return;
+      return false;
     }
     if (status && !status.allowed) {
       nabbitAlert('Deposit unavailable', 'Instant deposits are not available on this account yet. Open Wallet to use a bank transfer.');
-      return;
+      return false;
     }
     if (status?.perDepositCapCents && amountCents > status.perDepositCapCents) {
       nabbitAlert('Deposit limit', `The most you can deposit instantly right now is ${formatMoney(status.perDepositCapCents)}.`);
-      return;
+      return false;
     }
+    return true;
+  }
+
+  async function finishCashApp(clientSecret: string) {
+    if (finishing.current) return;
+    finishing.current = true;
+    setConfirming(true);
+    try {
+      const outcome = await waitForPaymentIntent(retrievePaymentIntent, clientSecret);
+      if (outcome === 'canceled' || outcome === 'failed') {
+        nabbitAlert('Cash App payment not completed', 'Cash App payment was not completed. Your wallet was not changed.');
+        return;
+      }
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      onDeposited();
+      onClose();
+      nabbitAlert(
+        outcome === 'succeeded' ? 'Deposit received' : 'Deposit pending',
+        outcome === 'succeeded' ? 'Funds are being added to your wallet.' : 'Cash App approved the payment. Your balance will update in a moment.',
+      );
+    } finally {
+      pendingSecret.current = null;
+      finishing.current = false;
+      setConfirming(false);
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active' || !pendingSecret.current || finishing.current) return;
+      const secret = pendingSecret.current;
+      retrievePaymentIntent(secret).then(({ paymentIntent }) => {
+        if (paymentIntent?.status === 'Succeeded' || paymentIntent?.status === 'Processing') {
+          finishCashApp(secret).catch(() => {});
+        }
+      }).catch(() => {});
+    });
+    return () => sub.remove();
+  }, []);
+
+  async function pay(kind: 'wallet' | 'cashapp' | 'card') {
+    if (!guardAmount() || busy) return;
     setBusy(true);
     try {
-      const apiMethod = method === 'cashapp' ? 'cashapp' : cardDepositMethod();
-      const intent = await walletApi.depositIntent(amountCents, apiMethod);
-      await ensureStripe(intent.publishableKey);
-      if (method === 'cashapp') {
+      if (kind === 'cashapp') {
+        const intent = await walletApi.depositIntent(amountCents, 'cashapp');
+        await ensureStripe(intent.publishableKey);
+        pendingSecret.current = intent.clientSecret;
+        setConfirming(true);
         const { error: cashErr } = await confirmPayment(intent.clientSecret, { paymentMethodType: 'CashApp' });
         if (cashErr) {
+          pendingSecret.current = null;
+          setConfirming(false);
           reportPaymentSheetError(cashErr, 'cashapp', 'TopUpSheet', amountCents);
           nabbitAlert('Cash App payment not completed', cashAppFailureMessage(cashErr));
+          setBusy(false);
           return;
         }
-        const outcome = await waitForPaymentIntent(retrievePaymentIntent, intent.clientSecret);
-        if (outcome === 'canceled' || outcome === 'failed') {
-          nabbitAlert('Cash App payment not completed', 'Cash App payment was not completed. Your wallet was not changed.');
-          return;
-        }
-        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        onDeposited();
-        onClose();
-        nabbitAlert(
-          outcome === 'succeeded' ? 'Deposit received' : 'Deposit pending',
-          outcome === 'succeeded' ? 'Funds are being added to your wallet.' : 'Cash App approved the payment. Your balance will update in a moment.',
+        await finishCashApp(intent.clientSecret);
+        return;
+      }
+
+      const intent = await walletApi.depositIntent(amountCents, cardDepositMethod());
+      await ensureStripe(intent.publishableKey);
+
+      if (kind === 'wallet') {
+        const { error: walletErr } = await confirmPlatformPayPayment(
+          intent.clientSecret,
+          platformPayParams(amountCents, 'Nabbit Marketplace'),
         );
-        return;
+        if (walletErr) {
+          reportPaymentSheetError(walletErr, 'platform_pay', 'TopUpSheet', amountCents);
+          if (walletErr.code !== 'Canceled') nabbitAlert('Payment not completed', walletErr.message ?? 'Please try again.');
+          return;
+        }
+      } else {
+        const { error: initErr } = await initPaymentSheet({
+          ...walletPaySheetOptions('payment'),
+          paymentIntentClientSecret: intent.clientSecret,
+          applePay: undefined,
+          googlePay: undefined,
+        });
+        if (initErr) {
+          reportPaymentSheetError(initErr, 'payment_sheet_init', 'TopUpSheet', amountCents);
+          nabbitAlert('Payment error', initErr.message ?? 'Could not start the deposit.');
+          return;
+        }
+        const { error: payErr } = await presentPaymentSheet();
+        if (payErr) {
+          reportPaymentSheetError(payErr, 'card', 'TopUpSheet', amountCents);
+          if (payErr.code !== 'Canceled') nabbitAlert('Payment not completed', payErr.message ?? 'Please try again.');
+          return;
+        }
       }
-      const { error: initErr } = await initPaymentSheet({
-        ...walletPaySheetOptions('payment'),
-        paymentIntentClientSecret: intent.clientSecret,
-        customerId: intent.customerId,
-        customerEphemeralKeySecret: intent.ephemeralKey,
-        applePay: method === 'card' && Platform.OS === 'ios' ? { merchantCountryCode: 'US' } : undefined,
-        googlePay: method === 'card' && Platform.OS === 'android' ? { merchantCountryCode: 'US', testEnv: __DEV__ } : undefined,
-      });
-      if (initErr) {
-        reportPaymentSheetError(initErr, 'payment_sheet_init', 'TopUpSheet', amountCents);
-        nabbitAlert('Payment error', initErr.message ?? 'Could not start the deposit.');
-        return;
-      }
-      const { error: payErr } = await presentPaymentSheet();
-      if (payErr) {
-        reportPaymentSheetError(payErr, Platform.OS === 'ios' ? 'apple_pay' : 'google_pay', 'TopUpSheet', amountCents);
-        if (payErr.code !== 'Canceled') nabbitAlert('Payment not completed', payErr.message ?? 'Please try again.');
-        return;
-      }
+
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       onDeposited();
       onClose();
@@ -137,7 +190,7 @@ export function TopUpSheet({
       reportClientEvent({ errorCode: errorCodeOf(e, 'top_up_failed'), step: 'top_up', screen: 'TopUpSheet', amountCents });
       nabbitAlert('Deposit failed', friendlyMessage(e));
     } finally {
-      setBusy(false);
+      if (!pendingSecret.current) setBusy(false);
     }
   }
 
@@ -147,7 +200,7 @@ export function TopUpSheet({
         <Pressable style={[styles.sheet, { backgroundColor: Colors.panel, borderColor: Colors.borderOrange }]} onPress={() => {}}>
           <Text style={[styles.title, { color: Colors.foreground }]}>Top up</Text>
           <Text style={{ color: Colors.muted, fontSize: FontSize.sm }}>
-            Add credits with {Platform.OS === 'ios' ? 'Apple Pay' : 'Google Pay'}, a card{status?.allowed !== false ? ', or Cash App' : ''}.
+            Choose an amount, then pay with the button for that method.
           </Text>
 
           <View style={styles.row}>
@@ -184,28 +237,19 @@ export function TopUpSheet({
             </Text>
           ) : null}
 
-          {status?.allowed !== false ? (
-            <View style={styles.row}>
-              {([
-                ['card', Platform.OS === 'ios' ? 'Apple Pay / Card' : 'Google Pay / Card'],
-                ['cashapp', 'Cash App'],
-              ] as const).map(([key, label]) => (
-                <TouchableOpacity
-                  key={key}
-                  onPress={() => setMethod(key)}
-                  style={[styles.method, { borderColor: method === key ? Colors.orange : Colors.border2 }]}
-                >
-                  <Text style={{ color: method === key ? Colors.orange : Colors.muted, fontWeight: '700', fontSize: FontSize.xs }}>{label}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
+          {confirming ? (
+            <Text style={{ color: Colors.foreground, fontWeight: '700' }}>Confirming your deposit…</Text>
           ) : null}
 
-          <TouchableOpacity onPress={pay} disabled={busy} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Continue to payment">
-            <LinearGradient colors={['#1d4ed8', '#22d3ee']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.pay}>
-              {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.payText}>Continue to payment</Text>}
-            </LinearGradient>
-          </TouchableOpacity>
+          <PaymentButtons
+            disabled={busy}
+            busy={busy && !confirming}
+            showCashApp={status?.allowed !== false}
+            walletLabel="topup"
+            onWalletPay={() => pay('wallet')}
+            onCashApp={() => pay('cashapp')}
+            onCard={() => pay('card')}
+          />
           <Button label="Cancel" variant="secondary" onPress={onClose} fullWidth />
         </Pressable>
       </Pressable>
@@ -220,7 +264,4 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
   amount: { width: '47%', borderWidth: 1.5, borderRadius: Radius.md, paddingVertical: 14, alignItems: 'center' },
   input: { borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: Spacing.md, paddingVertical: 12 },
-  method: { flex: 1, borderWidth: 1, borderRadius: Radius.md, paddingVertical: 10, alignItems: 'center' },
-  pay: { borderRadius: Radius.md, paddingVertical: 14, alignItems: 'center' },
-  payText: { color: '#fff', fontWeight: '800', fontSize: FontSize.md },
 });

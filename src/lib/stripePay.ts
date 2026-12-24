@@ -1,6 +1,6 @@
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
-import { initStripe } from '@stripe/stripe-react-native';
+import { initStripe, PlatformPay } from '@stripe/stripe-react-native';
 
 export const STRIPE_MERCHANT_ID =
   (Constants.expoConfig?.extra?.stripeMerchantId as string) ?? 'merchant.com.leadco.marketplace';
@@ -33,10 +33,16 @@ export async function ensureStripe(publishableKey?: string | null) {
   }
 }
 
+/** Google Pay test environment on local dev and on the Nabbit Test build. */
+export function googlePayTestEnv(): boolean {
+  const base = String(Constants.expoConfig?.extra?.apiBaseUrl ?? '');
+  return __DEV__ || base.includes('test.');
+}
+
 export function walletPaySheetOptions(kind: 'payment' | 'setup' = 'payment') {
   const applePay = Platform.OS === 'ios' ? { merchantCountryCode: 'US' as const } : undefined;
   const googlePay = Platform.OS === 'android'
-    ? { merchantCountryCode: 'US', testEnv: __DEV__ }
+    ? { merchantCountryCode: 'US', testEnv: googlePayTestEnv() }
     : undefined;
   return {
     merchantDisplayName: 'Nabbit Marketplace',
@@ -80,4 +86,23 @@ export function cashAppFailureMessage(error?: { code?: string; message?: string 
 
 export function cardDepositMethod(): 'applepay' | 'googlepay' {
   return Platform.OS === 'ios' ? 'applepay' : 'googlepay';
+}
+
+export function platformPayParams(amountCents: number, label: string): PlatformPay.ConfirmParams {
+  const amount = (amountCents / 100).toFixed(2);
+  return {
+    applePay: {
+      merchantCountryCode: 'US',
+      currencyCode: 'USD',
+      cartItems: [{ label, amount, paymentType: PlatformPay.PaymentType.Immediate }],
+    },
+    googlePay: {
+      testEnv: googlePayTestEnv(),
+      merchantCountryCode: 'US',
+      currencyCode: 'USD',
+      merchantName: 'Nabbit Marketplace',
+      label,
+      amount: amountCents,
+    },
+  };
 }

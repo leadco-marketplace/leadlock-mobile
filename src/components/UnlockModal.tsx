@@ -5,6 +5,7 @@ import {
 import { Colors, FontSize, Spacing, Radius } from '@/theme';
 import { Lead } from '@/lib/api';
 import { useTheme } from '@/contexts/ThemeContext';
+import { PaymentButtons } from '@/components/PaymentButtons';
 
 interface UnlockModalProps {
   lead: Lead | null;
@@ -13,7 +14,7 @@ interface UnlockModalProps {
   onConfirm: () => void;
   walletCents?: number;
   bonusTitle?: string | null;
-  onPayCard?: () => void;
+  onPayCard?: (kind: 'wallet' | 'card') => void;
   onDepositBonus?: () => void;
 }
 
@@ -65,7 +66,7 @@ export function UnlockModal({
     if (!accepted || (requiresAck && !ackedStale) || !onPayCard) return;
     setAccepted(false);
     setAckedStale(false);
-    onPayCard();
+    onPayCard('card');
   }
 
   function handleCancel() {
@@ -250,25 +251,20 @@ export function UnlockModal({
               >
                 <Text style={styles.payBtnText}>{isFree ? 'Get it FREE' : `Pay ${fmt(total)} from wallet`}</Text>
               </TouchableOpacity>
-            ) : (
-              <TouchableOpacity
-                style={[styles.payBtn, (!accepted || (requiresAck && !ackedStale)) && styles.payBtnDisabled]}
-                onPress={handleCard}
-                disabled={!accepted || (requiresAck && !ackedStale)}
-                activeOpacity={0.85}
-                accessibilityRole="button"
-                accessibilityLabel="Pay with Apple Pay, Google Pay, or card"
-              >
-                <Text style={styles.payBtnText}>Pay {fmt(total)}</Text>
-              </TouchableOpacity>
-            )}
+            ) : null}
           </View>
-          {walletCovers && onPayCard && !isFree ? (
-            <TouchableOpacity onPress={handleCard} disabled={!accepted || (requiresAck && !ackedStale)} accessibilityRole="button">
-              <Text style={{ color: Colors.muted, textAlign: 'center', fontSize: FontSize.xs }}>
-                Or pay with Apple Pay, Google Pay, or card
-              </Text>
-            </TouchableOpacity>
+          {!isFree && onPayCard ? (
+            <PaymentButtons
+              disabled={!accepted || (requiresAck && !ackedStale)}
+              walletLabel="buy"
+              onWalletPay={() => {
+                if (!accepted || (requiresAck && !ackedStale)) return;
+                setAccepted(false);
+                setAckedStale(false);
+                onPayCard('wallet');
+              }}
+              onCard={() => handleCard()}
+            />
           ) : null}
         </View>
       </View>
