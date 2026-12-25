@@ -245,10 +245,10 @@ function CallPanel({ purchaseId, hasAlt }: { purchaseId: string; hasAlt?: boolea
         >
           <Text style={callStyles.callBtnText}>📞  Call Customer Now</Text>
         </TouchableOpacity>
-        <Text style={[callStyles.hint, callStyles.hintFull, { color: Colors.muted }]}>
-          Calling from your registered phone? You'll connect directly.
+        <Text style={callStyles.callHelpPrimary}>
+          ✓  Calling from your <Text style={callStyles.callHelpStrong}>registered phone</Text>? You'll <Text style={callStyles.callHelpStrong}>connect directly</Text>.
         </Text>
-        <Text style={[callStyles.hint, callStyles.hintFull, { color: Colors.muted }]}>
+        <Text style={callStyles.callHelpSecondary}>
           Calling from another number? Enter this code when asked.
         </Text>
         <View style={callStyles.codePill} accessibilityLabel={`Call code ${callCode}`}>
@@ -527,6 +527,24 @@ const callStyles = StyleSheet.create({
   callBtnText: { fontSize: FontSize.base, fontWeight: '700', color: '#fff' },
   hint: { fontSize: FontSize.sm, color: Colors.muted, lineHeight: 20 },
   hintFull: { alignSelf: 'stretch' },
+  callHelpPrimary: {
+    alignSelf: 'stretch',
+    color: '#FFFFFF',
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: '600',
+  },
+  callHelpStrong: {
+    color: '#FFFFFF',
+    fontWeight: '800',
+  },
+  callHelpSecondary: {
+    alignSelf: 'stretch',
+    color: '#FFFFFF',
+    fontSize: 15,
+    lineHeight: 21,
+    fontWeight: '600',
+  },
   codePill: {
     alignSelf: 'stretch',
     alignItems: 'center',
