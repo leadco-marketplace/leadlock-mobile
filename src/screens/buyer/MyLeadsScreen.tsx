@@ -227,46 +227,54 @@ export function MyLeadsScreen({
       rightElement={<CreditPill />}
       scrollable={false}
     >
-      {segment && onSegment ? <BuyNavPills segment={segment} onSegment={onSegment} /> : null}
-      <FreeLeadCard />
-      <BuyerResultsDashboard />
-      <TouchableOpacity
-        onPress={() => navigation.navigate('CallStats')}
-        activeOpacity={0.8}
-        accessibilityRole="button"
-        accessibilityLabel="Call stats"
-        style={{
-          backgroundColor: Colors.panel,
-          borderColor: Colors.borderOrange,
-          borderWidth: 2,
-          borderRadius: Radius.lg,
-          paddingHorizontal: Spacing.md,
-          paddingVertical: Spacing.sm,
-          ...Shadow.card,
-          shadowColor: Colors.glowColor,
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-        }}
-      >
-        <View>
-          <Text style={{ color: Colors.foreground, fontWeight: '800', fontSize: FontSize.sm }}>Call stats</Text>
-          <Text style={{ color: Colors.muted, fontSize: FontSize.xs, marginTop: 2 }}>How your purchased leads performed</Text>
-        </View>
-        <Text style={{ color: Colors.orange, fontWeight: '800' }}>›</Text>
-      </TouchableOpacity>
-      {error && (
-        <View style={styles.errorBanner}>
-          <Text style={styles.errorText}>{error}</Text>
-          <TouchableOpacity onPress={() => load(false)} style={styles.errorRetry}>
-            <Text style={styles.errorRetryText}>↻ Retry</Text>
-          </TouchableOpacity>
-        </View>
-      )}
       <FlatList
+        style={{ flex: 1 }}
         data={leads}
         keyExtractor={(l) => l.purchase_id}
         renderItem={({ item }) => <PurchasedCard lead={item} outcome={outcomes[item.purchase_id] ?? null} />}
+        keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={
+          <View>
+            {segment && onSegment ? <BuyNavPills segment={segment} onSegment={onSegment} /> : null}
+            <FreeLeadCard />
+            <BuyerResultsDashboard />
+            <TouchableOpacity
+              onPress={() => navigation.navigate('CallStats')}
+              activeOpacity={0.8}
+              delayPressIn={60}
+              accessibilityRole="button"
+              accessibilityLabel="Call stats"
+              style={{
+                backgroundColor: Colors.panel,
+                borderColor: Colors.borderOrange,
+                borderWidth: 2,
+                borderRadius: Radius.lg,
+                paddingHorizontal: Spacing.md,
+                paddingVertical: Spacing.sm,
+                marginBottom: Spacing.sm,
+                ...Shadow.card,
+                shadowColor: Colors.glowColor,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              }}
+            >
+              <View>
+                <Text style={{ color: Colors.foreground, fontWeight: '800', fontSize: FontSize.sm }}>Call stats</Text>
+                <Text style={{ color: Colors.muted, fontSize: FontSize.xs, marginTop: 2 }}>How your purchased leads performed</Text>
+              </View>
+              <Text style={{ color: Colors.orange, fontWeight: '800' }}>›</Text>
+            </TouchableOpacity>
+            {error ? (
+              <View style={styles.errorBanner}>
+                <Text style={styles.errorText}>{error}</Text>
+                <TouchableOpacity onPress={() => load(false)} style={styles.errorRetry}>
+                  <Text style={styles.errorRetryText}>↻ Retry</Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
+          </View>
+        }
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -276,7 +284,7 @@ export function MyLeadsScreen({
         }
         showsVerticalScrollIndicator={false}
         contentContainerStyle={
-          leads.length === 0 ? { flex: 1 } : { paddingBottom: Spacing.xxl, paddingHorizontal: 4 }
+          leads.length === 0 ? { flexGrow: 1, paddingHorizontal: 4 } : { paddingBottom: Spacing.xxl, paddingHorizontal: 4 }
         }
         ListEmptyComponent={
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.sm, paddingTop: 80 }}>

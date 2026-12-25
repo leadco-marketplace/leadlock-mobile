@@ -63,6 +63,7 @@ export function BuyerResultsDashboard() {
               onPress={() => setRange(r.id)}
               style={[styles.rangeBtn, range === r.id && { backgroundColor: Colors.accent }]}
               activeOpacity={0.8}
+              delayPressIn={60}
             >
               <Text style={{ color: range === r.id ? '#fff' : Colors.muted, fontWeight: '800', fontSize: 11 }}>{r.label}</Text>
             </TouchableOpacity>
@@ -95,6 +96,7 @@ export function BuyerResultsDashboard() {
             <Kpi
               label="Avg cost per lead"
               cents={stats.leadsBought > 0 ? Math.round(stats.spentCents / stats.leadsBought) : null}
+              subtitle={stats.leadsBought === 1 ? '1 lead' : `${stats.leadsBought} leads`}
             />
           </View>
           <View style={styles.kpiRow}>
@@ -106,7 +108,9 @@ export function BuyerResultsDashboard() {
             <Kpi label="Close rate" text={formatRate(stats.closeRate)} />
           </View>
           <View style={styles.chartRow}>
-            <CloseRing rate={stats.closeRate} />
+            <View pointerEvents="none">
+              <CloseRing rate={stats.closeRate} />
+            </View>
             <View style={{ flex: 1 }}>
               <Text style={[styles.chartCaption, { color: Colors.muted }]}>Spent vs earned</Text>
               <View style={styles.legend}>
@@ -130,12 +134,13 @@ export function BuyerResultsDashboard() {
 }
 
 function Kpi({
-  label, cents, text, accent,
+  label, cents, text, accent, subtitle,
 }: {
   label: string;
   cents?: number | null;
   text?: string;
   accent?: string;
+  subtitle?: string;
 }) {
   return (
     <View style={[styles.kpi, { backgroundColor: Colors.panel2, borderColor: Colors.border }]}>
@@ -149,6 +154,9 @@ function Kpi({
           {text}
         </Text>
       )}
+      {subtitle ? (
+        <Text style={{ color: Colors.muted, fontSize: 11, fontWeight: '600', marginTop: 2 }}>{subtitle}</Text>
+      ) : null}
     </View>
   );
 }
@@ -240,8 +248,8 @@ function SpendEarnChart({ series }: { series: BuyerStats['series'] }) {
 
   const slot = width / bars.length;
   return (
-    <View>
-    <Svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`}>
+    <View pointerEvents="none">
+    <Svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`} pointerEvents="none">
       <Defs>
         <LinearGradient id="spent" x1="0" y1="0" x2="0" y2="1">
           <Stop offset="0" stopColor="#60a5fa" stopOpacity="1" />
