@@ -16,6 +16,7 @@ import { supabase } from '@/lib/supabase';
 import { Linking } from 'react-native';
 import { nabbitAlert } from '@/components/NabbitModal';
 import { reportClientEvent } from '@/lib/clientEvents';
+import { JobResultCard } from '@/components/JobResultCard';
 
 const BASE = (Constants.expoConfig?.extra?.apiBaseUrl as string) ?? 'https://www.nabbitmarketplace.com';
 
@@ -1331,7 +1332,7 @@ export function LeadDetailScreen() {
   // Job details now come pre-labeled from the server (lead.job_details) + vehicle;
   // internal metadata is filtered server-side, so no client-side key filtering here.
 
-  const price = lead.buyer_price_cents || Math.round(lead.price_cents * 1.15);
+  const price = lead.buyer_price_cents ?? Math.round(lead.price_cents * 1.15);
 
   // When this screen was opened after a fresh purchase (purchaseId is set),
   // pressing back should navigate explicitly to the My Leads tab rather than
@@ -1615,8 +1616,13 @@ export function LeadDetailScreen() {
           </View>
         )}
 
-        {/* ── Rate this lead ───────────────────────────── */}
-        <RatingPanel leadId={lead.id} />
+        {/* ── Job result + provider rating ─────────────── */}
+        <JobResultCard
+          purchaseId={lead.purchase_id}
+          paidCents={price}
+          initialOutcome={lead.job_outcome}
+          initialRevenueCents={lead.job_revenue_cents}
+        />
 
         {/* ── Report this lead ─────────────────────────── */}
         <ReportPanel leadId={lead.id} purchaseId={lead.purchase_id} />

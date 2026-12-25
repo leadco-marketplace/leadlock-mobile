@@ -12,13 +12,22 @@ import { Colors, FontSize, Spacing, Radius, Shadow } from '@/theme';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { BuyNavPills, type BuySegment } from '@/components/BuyNavPills';
+import { BuyerResultsDashboard } from '@/components/BuyerResultsDashboard';
+import { outcomeLabel, readJobOutcomes, type JobOutcome } from '@/lib/jobOutcomes';
 function formatPrice(cents: number) { return `$${(cents / 100).toFixed(2)}`; }
 
+/** Amount the buyer actually paid, including the platform fee. */
+function pricePaidCents(lead: PurchasedLead) {
+  return lead.buyer_price_cents ?? Math.round(lead.price_cents * 1.15);
+}
 
 
-function PurchasedCard({ lead }: { lead: PurchasedLead }) {
+
+function PurchasedCard({ lead, outcome }: { lead: PurchasedLead; outcome: JobOutcome | null }) {
   const navigation = useNavigation<any>();
   useTheme(); // re-render on theme change so inline Colors.* picks up new values
+  const badge = outcomeLabel(outcome);
+  const badgeColor = outcome === 'won' ? Colors.good : outcome === 'lost' ? Colors.muted : Colors.warn;
   return (
     <TouchableOpacity
       style={[styles.card, { backgroundColor: Colors.panel, borderColor: Colors.borderOrange, shadowColor: Colors.glowColor }]}
@@ -34,8 +43,10 @@ function PurchasedCard({ lead }: { lead: PurchasedLead }) {
           </Text>
         </View>
         <View style={{ alignItems: 'flex-end' }}>
-          <Text style={[styles.price, { color: Colors.foreground }]}>{formatPrice(lead.buyer_price_cents || Math.round(lead.price_cents * 1.15))}</Text>
+          <Text style={[styles.price, { color: Colors.foreground }]}>{formatPrice(pricePaidCents(lead))}</Text>
+          <Text style={[styles.paidHint, { color: Colors.muted }]}>Paid, incl. fee</Text>
           <Text style={[styles.unlockedLabel, { color: Colors.accent }]}>✓ Unlocked</Text>
+          <Text style={[styles.outcomeBadge, { color: badgeColor, borderColor: badgeColor }]}>{badge}</Text>
           {lead.is_old && (
             <Text style={[styles.oldLeadBadge, { color: Colors.warn ?? '#b45309', borderColor: Colors.warn ?? '#b45309' }]}>Old Lead</Text>
           )}
@@ -49,6 +60,9 @@ function PurchasedCard({ lead }: { lead: PurchasedLead }) {
       <Text style={[styles.purchasedAt, { color: Colors.muted }]}>
         Unlocked {new Date(lead.purchased_at).toLocaleDateString()}
       </Text>
+      {!outcome ? (
+        <Text style={{ color: Colors.muted, fontSize: FontSize.xs }}>Mark whether you closed this job.</Text>
+      ) : null}
     </TouchableOpacity>
   );
 }
@@ -75,6 +89,7 @@ export function MyLeadsScreen({
   const [loading,    setLoading]    = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error,      setError]      = useState<string | null>(null);
+  const [outcomes,   setOutcomes]   = useState<Record<string, JobOutcome>>({});
 
   // Stable load function — only uses state setters (always-stable references)
   const load = useCallback(async (silent = false) => {
@@ -97,6 +112,15 @@ export function MyLeadsScreen({
         return tb - ta; // newest first
       });
       setLeads(merged);
+      const local = await readJobOutcomes(merged.map((l) => l.purchase_id));
+      const next: Record<string, JobOutcome> = {};
+      for (const lead of merged) {
+        const server = lead.job_outcome === 'won' || lead.job_outcome === 'lost' ? lead.job_outcome : null;
+        const saved = local[lead.purchase_id]?.outcome ?? null;
+        const value = server ?? saved;
+        if (value) next[lead.purchase_id] = value;
+      }
+      setOutcomes(next);
     } catch (e: any) {
       setError(e?.message ?? 'Could not load leads. Pull down to retry.');
     } finally {
@@ -199,6 +223,7 @@ export function MyLeadsScreen({
       scrollable={false}
     >
       {segment && onSegment ? <BuyNavPills segment={segment} onSegment={onSegment} /> : null}
+      <BuyerResultsDashboard />
       <TouchableOpacity
         onPress={() => navigation.navigate('CallStats')}
         activeOpacity={0.8}
@@ -235,7 +260,7 @@ export function MyLeadsScreen({
       <FlatList
         data={leads}
         keyExtractor={(l) => l.purchase_id}
-        renderItem={({ item }) => <PurchasedCard lead={item} />}
+        renderItem={({ item }) => <PurchasedCard lead={item} outcome={outcomes[item.purchase_id] ?? null} />}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -283,7 +308,9 @@ const styles = StyleSheet.create({
   jobType:      { fontSize: FontSize.xs,   color: Colors.textSecondary, marginTop: 2, textTransform: 'capitalize' },
   location:     { fontSize: FontSize.xs,   color: Colors.muted },
   price:        { fontSize: FontSize.md,   fontWeight: '700', color: Colors.foreground, textAlign: 'right', fontVariant: ['tabular-nums'] },
+  paidHint:     { fontSize: FontSize.xs - 2, color: Colors.muted, textAlign: 'right', marginTop: 1 },
   unlockedLabel:{ fontSize: FontSize.xs,   color: Colors.accent, textAlign: 'right', marginTop: 2 },
+  outcomeBadge: { fontSize: FontSize.xs - 2, fontWeight: '800', textAlign: 'right', marginTop: 4, borderWidth: 1, borderRadius: Radius.sm, paddingHorizontal: 6, paddingVertical: 1, overflow: 'hidden' },
   leadCode:     { fontSize: FontSize.xs - 1, fontFamily: 'Courier', fontWeight: '700', textAlign: 'right', marginTop: 2, letterSpacing: 1 },
   oldLeadBadge: { fontSize: FontSize.xs - 2, fontWeight: '700', textAlign: 'right', marginTop: 2, borderWidth: 1, borderRadius: Radius.sm, paddingHorizontal: 5, paddingVertical: 1, overflow: 'hidden' },
   tapHint:      { fontSize: FontSize.xs - 1, color: Colors.muted, textAlign: 'right', marginTop: 4 },

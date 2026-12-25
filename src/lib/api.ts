@@ -84,6 +84,10 @@ export type PurchasedLead = Lead & {
   // for the buyer's records, but the phone number has been removed.
   is_old?: boolean;
   phone_scrubbed_at?: string | null;
+  /** Buyer job result from GET /api/my-leads. Null when unmarked or the table is not present yet. */
+  job_outcome?: 'won' | 'lost' | null;
+  job_revenue_cents?: number | null;
+  job_marked_at?: string | null;
 };
 
 export type BuyerLocation = { lat: number; lng: number } | null;

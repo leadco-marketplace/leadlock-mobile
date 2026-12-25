@@ -10,7 +10,7 @@
  * Assumed:
  *   GET /api/buyer/call-stats  — web /call-stats is SSR-only today
  */
-import { request, requestOptional } from './client';
+import { ApiError, request, requestOptional } from './client';
 import { leadsApi, type PurchasedLead } from '@/lib/api';
 
 export type CallStats = {
@@ -38,6 +38,44 @@ export type AutoBuyRule = {
   is_active: boolean;
   created_at?: string;
   service_areas?: { name?: string; city?: string; state?: string } | null;
+};
+
+export type BuyerStatsRange = '30d' | '90d' | '12m' | 'all';
+
+export type BuyerStatsPoint = {
+  period: string;
+  spentCents: number;
+  revenueCents: number;
+  bought: number;
+  won: number;
+};
+
+export type BuyerStats = {
+  leadsBought: number;
+  spentCents: number;
+  wonCount: number;
+  lostCount: number;
+  unmarkedCount: number;
+  closeRate: number;
+  revenueCents: number;
+  netCents: number;
+  /** Null when spentCents is 0. */
+  roi: number | null;
+  series: BuyerStatsPoint[];
+};
+
+export type PurchaseOutcomeRating = {
+  thumb: 'up' | 'down';
+  reasonCode: string;
+  notes?: string;
+};
+
+export type PurchaseOutcomeResponse = {
+  purchaseId: string;
+  job_outcome: 'won' | 'lost';
+  job_revenue_cents: number | null;
+  job_marked_at: string;
+  rating: null | { ok: true } | { ok: false; error: 'already_rated' };
 };
 
 export const buyerApi = {
@@ -79,6 +117,44 @@ export const buyerApi = {
       method: 'POST',
       body: JSON.stringify({ is_available }),
     }),
+
+  /** Private job result. revenueCents is sent only with outcome 'won'. */
+  markOutcome: (
+    purchaseId: string,
+    body: {
+      outcome: 'won' | 'lost';
+      revenueCents?: number;
+      rating?: PurchaseOutcomeRating;
+    },
+  ) => {
+    const payload: {
+      outcome: 'won' | 'lost';
+      revenueCents?: number;
+      rating?: PurchaseOutcomeRating;
+    } = { outcome: body.outcome };
+    if (body.outcome === 'won' && body.revenueCents != null) {
+      const cents = Math.round(body.revenueCents);
+      if (!Number.isFinite(cents) || cents < 0) {
+        throw new ApiError('Enter a valid amount.', 400, 'invalid_revenue', null);
+      }
+      payload.revenueCents = cents;
+    }
+    if (body.rating) payload.rating = body.rating;
+    return request<PurchaseOutcomeResponse>(`/api/purchases/${encodeURIComponent(purchaseId)}/outcome`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /** Null when the stats route is missing or the migration is not applied yet (404/405/500). */
+  stats: async (range: BuyerStatsRange = '30d'): Promise<BuyerStats | null> => {
+    try {
+      return await request<BuyerStats>(`/api/buyer/stats?range=${encodeURIComponent(range)}`);
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 404 || e.status === 405 || e.status === 500)) return null;
+      throw e;
+    }
+  },
 
   async callStats(): Promise<CallStats> {
     const remote = await requestOptional<any>('/api/buyer/call-stats?days=30');

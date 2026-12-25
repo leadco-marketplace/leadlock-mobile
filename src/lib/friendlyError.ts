@@ -25,6 +25,8 @@ const CODE_MESSAGES: Record<string, string> = {
   account_on_hold: 'Your account is on hold. Open the hold screen to repay or contact support.',
   dispute_hold: 'Your account is on hold. Open the hold screen to repay or contact support.',
   already_sold: 'This lead was just sold to another buyer. You were not charged.',
+  revenue_requires_won: 'Earnings can only be saved when the job was closed.',
+  invalid_revenue: 'Enter a valid amount.',
 };
 
 export function friendlyError(code?: string | null): FriendlyError {
