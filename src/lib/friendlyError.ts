@@ -27,6 +27,14 @@ const CODE_MESSAGES: Record<string, string> = {
   already_sold: 'This lead was just sold to another buyer. You were not charged.',
   revenue_requires_won: 'Earnings can only be saved when the job was closed.',
   invalid_revenue: 'Enter a valid amount.',
+  already_reported: "You've already reported this lead. We're reviewing it.",
+  report_window_closed: 'Reports are accepted for 30 days after purchase.',
+  not_paid: 'Only a paid lead can be reported.',
+  bad_reason: 'Choose a reason for the report.',
+  bad_notes: 'Notes must be text.',
+  notes_too_long: 'Notes can be up to 1000 characters.',
+  bad_request: 'Could not send the report. Check the reason and try again.',
+  create_failed: 'Could not send the report. Please try again.',
 };
 
 export function friendlyError(code?: string | null): FriendlyError {

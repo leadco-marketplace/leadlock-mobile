@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity, ScrollView, Modal, Pressable, TextInput } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
-import { leadsApi, rateApi, reportsApi, PurchasedLead, RatingThumb, CallLogEntry, ReportReason, THUMBS_UP_REASONS, THUMBS_DOWN_REASONS } from '@/lib/api';
+import { leadsApi, rateApi, PurchasedLead, RatingThumb, CallLogEntry, THUMBS_UP_REASONS, THUMBS_DOWN_REASONS } from '@/lib/api';
 import { buyerApi } from '@/api/buyer';
 import { ReachChat } from '@/components/ReachChat';
 import { friendlyError } from '@/lib/friendlyError';
@@ -17,6 +17,7 @@ import { Linking } from 'react-native';
 import { nabbitAlert } from '@/components/NabbitModal';
 import { reportClientEvent } from '@/lib/clientEvents';
 import { JobResultCard } from '@/components/JobResultCard';
+import { ReportProblemLink } from '@/components/ReportProblemSheet';
 
 const BASE = (Constants.expoConfig?.extra?.apiBaseUrl as string) ?? 'https://www.nabbitmarketplace.com';
 
@@ -706,97 +707,6 @@ function RatingPanel({ leadId }: { leadId: string }) {
             {submitting ? 'Submitting…' : 'Submit Rating'}
           </Text>
         </TouchableOpacity>
-      )}
-    </View>
-  );
-}
-
-// ── Report a lead ─────────────────────────────────────────────────────────────
-// A report is NOT a dispute: it moves no money. It flags a bad lead (fake /
-// inactive / suspicious) for platform review — the only channel on a final
-// (verified) sale. See POST /api/lead-reports.
-const REPORT_REASONS: { code: ReportReason; label: string }[] = [
-  { code: 'fake',       label: 'Fake — not a real request' },
-  { code: 'inactive',   label: 'Customer went cold after confirming' },
-  { code: 'suspicious', label: 'Suspicious — something feels off' },
-];
-
-function ReportPanel({ leadId, purchaseId }: { leadId: string; purchaseId: string }) {
-  useTheme(); // re-render on theme change so inline Colors.* picks up new values
-  const [open,       setOpen]       = useState(false);
-  const [reason,     setReason]     = useState<ReportReason | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitted,  setSubmitted]  = useState(false);
-  const [error,      setError]      = useState<string | null>(null);
-
-  async function submitReport() {
-    if (!reason) return;
-    setSubmitting(true);
-    setError(null);
-    try {
-      await reportsApi.report({ leadId, purchaseId, reason });
-      setSubmitted(true);
-    } catch (e: any) {
-      if (e.message === 'already_reported') setSubmitted(true);
-      else setError(e.message ?? 'Could not submit report. Try again.');
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  if (submitted) {
-    return (
-      <View style={[reportStyles.box, { backgroundColor: Colors.panel, shadowColor: Colors.glowColor }]}>
-        <Text style={[reportStyles.title, { color: Colors.foreground }]}>🚩  Lead Reported</Text>
-        <Text style={[reportStyles.submitted, { color: Colors.accent }]}>Thanks — our team will review it.</Text>
-      </View>
-    );
-  }
-
-  return (
-    <View style={[reportStyles.box, { backgroundColor: Colors.panel }]}>
-      <Text style={[reportStyles.title, { color: Colors.foreground }]}>Report This Lead</Text>
-      <Text style={[reportStyles.subtitle, { color: Colors.muted }]}>
-        Fake, inactive, or suspicious? Reporting doesn&apos;t refund — it flags the provider for review.
-      </Text>
-
-      {!open ? (
-        <TouchableOpacity
-          style={[reportStyles.openBtn, { borderColor: Colors.border }]}
-          onPress={() => setOpen(true)}
-          activeOpacity={0.8}
-        >
-          <Text style={[reportStyles.openBtnText, { color: Colors.muted }]}>Report lead</Text>
-        </TouchableOpacity>
-      ) : (
-        <>
-          {REPORT_REASONS.map((r) => (
-            <TouchableOpacity
-              key={r.code}
-              style={[reportStyles.reasonRow, { borderColor: Colors.border, backgroundColor: Colors.panel2 }, reason === r.code && reportStyles.reasonRowActive]}
-              onPress={() => setReason(r.code)}
-              activeOpacity={0.75}
-            >
-              <View style={[reportStyles.radioCircle, { borderColor: Colors.border }, reason === r.code && reportStyles.radioCircleActive]} />
-              <Text style={[reportStyles.reasonLabel, { color: Colors.muted }, reason === r.code && { color: Colors.foreground, fontWeight: '600' }]}>
-                {r.label}
-              </Text>
-            </TouchableOpacity>
-          ))}
-
-          {error && <FriendlyErrorNote code={error} />}
-
-          {reason && (
-            <TouchableOpacity
-              style={[reportStyles.submitBtn, submitting && { opacity: 0.6 }]}
-              onPress={submitReport}
-              disabled={submitting}
-              activeOpacity={0.8}
-            >
-              <Text style={reportStyles.submitBtnText}>{submitting ? 'Submitting…' : 'Submit Report'}</Text>
-            </TouchableOpacity>
-          )}
-        </>
       )}
     </View>
   );
@@ -1624,8 +1534,13 @@ export function LeadDetailScreen() {
           initialRevenueCents={lead.job_revenue_cents}
         />
 
-        {/* ── Report this lead ─────────────────────────── */}
-        <ReportPanel leadId={lead.id} purchaseId={lead.purchase_id} />
+        {/* ── Report a problem ─────────────────────────── */}
+        <ReportProblemLink
+          purchaseId={lead.purchase_id}
+          purchasedAt={lead.purchased_at}
+          reportStatus={lead.report_status}
+          reportReason={lead.report_reason}
+        />
 
         {lead.trust_status !== 'verified' && (
           <DisputePanel leadId={lead.id} purchaseId={lead.purchase_id} />

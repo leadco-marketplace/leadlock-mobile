@@ -88,6 +88,9 @@ export type PurchasedLead = Lead & {
   job_outcome?: 'won' | 'lost' | null;
   job_revenue_cents?: number | null;
   job_marked_at?: string | null;
+  /** Buyer report on this purchase. Null when none, or the reports table is not present yet. */
+  report_status?: string | null;
+  report_reason?: string | null;
 };
 
 export type BuyerLocation = { lat: number; lng: number } | null;
@@ -118,15 +121,29 @@ export const leadsApi = {
 };
 
 // ── Report a lead ─────────────────────────────────────────────────────────────
-// Flags a purchased lead as fake / inactive / suspicious for platform review.
-// Unlike a dispute this moves NO money — it's how a buyer surfaces a bad lead on
-// a final (verified) sale. Backend: POST /api/lead-reports.
-export type ReportReason = 'fake' | 'inactive' | 'suspicious';
+// A report never refunds and never reopens a dispute. Allowed for 30 days after
+// purchase, including after the sale is final. One report per purchase.
+// Backend: POST /api/purchases/:id/report
+export const PURCHASE_REPORT_REASONS = [
+  { code: 'customer_unreachable_after_appointment', label: 'Customer stopped answering after booking' },
+  { code: 'staged_or_fake_customer', label: 'Looks staged or fake' },
+  { code: 'wrong_or_mismatched_info', label: 'Wrong or mismatched info' },
+  { code: 'duplicate_or_resold', label: 'Duplicate or resold lead' },
+  { code: 'other', label: 'Other' },
+] as const;
+
+export type PurchaseReportReason = (typeof PURCHASE_REPORT_REASONS)[number]['code'];
+
+export const REPORT_NOTES_MAX = 1000;
+
 export const reportsApi = {
-  report: (data: { leadId: string; purchaseId: string; reason: ReportReason; note?: string }) =>
-    request<{ id: string }>('/api/lead-reports', {
+  report: (purchaseId: string, data: { reason: PurchaseReportReason; notes?: string }) =>
+    request<{ id: string; status: string }>(`/api/purchases/${encodeURIComponent(purchaseId)}/report`, {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify({
+        reason: data.reason,
+        ...(data.notes ? { notes: data.notes } : {}),
+      }),
     }),
 };
 

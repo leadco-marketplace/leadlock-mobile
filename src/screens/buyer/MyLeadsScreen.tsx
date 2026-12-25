@@ -47,6 +47,9 @@ function PurchasedCard({ lead, outcome }: { lead: PurchasedLead; outcome: JobOut
           <Text style={[styles.paidHint, { color: Colors.muted }]}>Paid, incl. fee</Text>
           <Text style={[styles.unlockedLabel, { color: Colors.accent }]}>✓ Unlocked</Text>
           <Text style={[styles.outcomeBadge, { color: badgeColor, borderColor: badgeColor }]}>{badge}</Text>
+          {lead.report_status ? (
+            <Text style={[styles.outcomeBadge, { color: Colors.muted, borderColor: Colors.border }]}>Reported</Text>
+          ) : null}
           {lead.is_old && (
             <Text style={[styles.oldLeadBadge, { color: Colors.warn ?? '#b45309', borderColor: Colors.warn ?? '#b45309' }]}>Old Lead</Text>
           )}
