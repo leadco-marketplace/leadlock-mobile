@@ -3,6 +3,12 @@ import { View, ActivityIndicator } from 'react-native';
 import { Linking } from 'react-native';
 import { NavigationContainer, DefaultTheme, LinkingOptions, getStateFromPath } from '@react-navigation/native';
 import { isWalletDeepLink } from '@/lib/walletDeepLink';
+import {
+  flushPendingCallReminder,
+  isPurchasesDeepLink,
+  queueCallReminderFromUrl,
+} from '@/lib/callReminder';
+import { whenVersionGateAllowsNavigation } from '@/lib/versionGateState';
 import { appScheme, isStripeReturnUrl } from '@/lib/stripePay';
 import { useAuth }            from '@/contexts/AuthContext';
 import { AuthNavigator }      from './AuthNavigator';
@@ -55,6 +61,8 @@ function buildNavTheme(mode: 'light' | 'dark' | 'inner-light') {
  *   leadco://account    → buyer opens Account tab
  *   leadco://wallet     → buyer opens Wallet tab
  *   leadcotest://wallet → test app opens Wallet tab
+ *   leadco://purchases/<purchaseId>     → purchased lead detail (call reminder)
+ *   leadcotest://purchases/<purchaseId> → same on the test app
  *
  * React Navigation handles both cold-start and foreground URL events
  * automatically when a `linking` prop is passed to NavigationContainer.
@@ -64,6 +72,11 @@ const linking: LinkingOptions<any> = {
   async getInitialURL() {
     const url = await Linking.getInitialURL();
     if (isStripeReturnUrl(url)) return null;
+    if (isPurchasesDeepLink(url)) {
+      queueCallReminderFromUrl(url);
+      whenVersionGateAllowsNavigation(() => { void flushPendingCallReminder(); });
+      return null;
+    }
     return url;
   },
   getStateFromPath(path, options) {
@@ -80,7 +93,13 @@ const linking: LinkingOptions<any> = {
   },
   subscribe(listener) {
     const sub = Linking.addEventListener('url', ({ url }) => {
-      if (!isStripeReturnUrl(url)) listener(url);
+      if (isStripeReturnUrl(url)) return;
+      if (isPurchasesDeepLink(url)) {
+        queueCallReminderFromUrl(url);
+        whenVersionGateAllowsNavigation(() => { void flushPendingCallReminder(); });
+        return;
+      }
+      listener(url);
     });
     return () => sub.remove();
   },
