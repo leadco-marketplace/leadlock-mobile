@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useMemo } from 'react';
 import { View, ActivityIndicator } from 'react-native';
 import { Linking } from 'react-native';
-import { NavigationContainer, DefaultTheme, LinkingOptions } from '@react-navigation/native';
+import { NavigationContainer, DefaultTheme, LinkingOptions, getStateFromPath } from '@react-navigation/native';
+import { isWalletDeepLink } from '@/lib/walletDeepLink';
 import { appScheme, isStripeReturnUrl } from '@/lib/stripePay';
 import { useAuth }            from '@/contexts/AuthContext';
 import { AuthNavigator }      from './AuthNavigator';
@@ -52,6 +53,8 @@ function buildNavTheme(mode: 'light' | 'dark' | 'inner-light') {
  * After a mobile payment completes, the website redirects to:
  *   leadco://my-leads   → buyer opens My Leads tab
  *   leadco://account    → buyer opens Account tab
+ *   leadco://wallet     → buyer opens Wallet tab
+ *   leadcotest://wallet → test app opens Wallet tab
  *
  * React Navigation handles both cold-start and foreground URL events
  * automatically when a `linking` prop is passed to NavigationContainer.
@@ -62,6 +65,18 @@ const linking: LinkingOptions<any> = {
     const url = await Linking.getInitialURL();
     if (isStripeReturnUrl(url)) return null;
     return url;
+  },
+  getStateFromPath(path, options) {
+    const clean = path.replace(/^\//, '').split('?')[0];
+    if (clean === 'wallet' || isWalletDeepLink(path)) {
+      return {
+        routes: [{
+          name: 'MainTabs',
+          state: { routes: [{ name: 'Wallet' }] },
+        }],
+      };
+    }
+    return getStateFromPath(path, options);
   },
   subscribe(listener) {
     const sub = Linking.addEventListener('url', ({ url }) => {

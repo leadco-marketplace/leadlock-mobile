@@ -18,6 +18,7 @@ import { isAccountHeld, noteAccountHoldError, setAccountHeld, subscribeAccountHo
 import { AccountHoldScreen } from '@/screens/shared/AccountHoldScreen';
 import { VersionGate } from '@/components/VersionGate';
 import { whenVersionGateAllowsNavigation } from '@/lib/versionGateState';
+import { isWalletDeepLink } from '@/lib/walletDeepLink';
 import { notificationEvents } from '@/lib/notificationEvents';
 import * as Sentry from '@sentry/react-native';
 
@@ -245,7 +246,7 @@ function openWinbackUrl(url: string) {
   if (!nav) return;
   const raw = url.trim();
   const lower = raw.toLowerCase();
-  if (lower.includes('wallet')) {
+  if (isWalletDeepLink(raw) || lower === 'wallet' || lower === '/wallet') {
     nav.navigate('MainTabs', { screen: 'Wallet' });
     return;
   }
