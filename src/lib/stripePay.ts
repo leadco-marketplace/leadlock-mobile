@@ -9,7 +9,7 @@ export function appScheme(): string {
   return (Constants.expoConfig?.scheme as string) ?? 'leadco';
 }
 
-/** Deep link Stripe uses to return from Cash App, bank auth, and 3DS. */
+/** Deep link Stripe uses to return from Cash App and 3DS. */
 export function stripeReturnURL(): string {
   return `${appScheme()}://stripe-redirect`;
 }

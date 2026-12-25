@@ -3,7 +3,7 @@ import { Linking } from 'react-native';
 import { useStripe } from '@stripe/stripe-react-native';
 import { isStripeReturnUrl } from '@/lib/stripePay';
 
-/** Completes Cash App, bank, and 3DS redirects back into the app. */
+/** Completes Cash App and 3DS redirects back into the app. */
 export function StripeRedirectHandler() {
   const { handleURLCallback } = useStripe();
 

@@ -21,6 +21,7 @@ export type CardIntent = {
   introRemaining?: number;
   method?: string;
   paymentIntentId?: string;
+  paymentMethods?: string[];
 };
 
 export type CardIntentStatus = {

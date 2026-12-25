@@ -643,7 +643,7 @@ export const promoApi = {
 };
 
 // ── Wallet deposits ────────────────────────────────────────────────────────
-// Routes through /api/wallet/deposit (ACH + Cash App intro window) — same
+// Routes through /api/wallet/deposit (Cash App intro window) — same
 // endpoint the Account screen uses. mobile:true → checkout redirects back
 // into the app via leadco:// deep links.
 export const walletApi = {
@@ -653,11 +653,11 @@ export const walletApi = {
     }),
 
   // NATIVE deposit — returns a PaymentIntent client secret for Stripe's
-  // in-app PaymentSheet (card / Google Pay, Cash App app-to-app, or native
-  // ACH bank connect), no browser. Server enforces the same Cash App
+  // in-app PaymentSheet (card / Google Pay, Cash App app-to-app), no browser.
+  // Server enforces the same Cash App
   // earned-trust caps as /deposit. Android sends 'googlepay' for card +
   // Google Pay (PaymentIntent payment_method_types ['card']).
-  depositIntent: (amountCents: number, method: 'cashapp' | 'applepay' | 'googlepay' | 'bank') =>
+  depositIntent: (amountCents: number, method: 'cashapp' | 'applepay' | 'googlepay') =>
     request<{ clientSecret: string; publishableKey: string | null; purchaseId: string }>(
       '/api/wallet/deposit-intent',
       { method: 'POST', body: JSON.stringify({ amountCents, method }) },

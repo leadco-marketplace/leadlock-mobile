@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Modal, View, Text, TouchableOpacity, StyleSheet, ScrollView,
 } from 'react-native';
@@ -16,6 +16,9 @@ interface UnlockModalProps {
   bonusTitle?: string | null;
   onPayCard?: (kind: 'wallet' | 'card' | 'cashapp') => void;
   showCashApp?: boolean;
+  showWalletPay?: boolean;
+  showCardPay?: boolean;
+  retryNote?: string | null;
   onDepositBonus?: () => void;
 }
 
@@ -34,12 +37,20 @@ function onBoard(dateStr: string | null | undefined) {
 
 export function UnlockModal({
   lead, visible, onCancel, onConfirm, walletCents = 0, bonusTitle, onPayCard, onDepositBonus, showCashApp = true,
+  showWalletPay = true, showCardPay = true, retryNote,
 }: UnlockModalProps) {
   const [accepted, setAccepted] = useState(false);
   const [ackedStale, setAckedStale] = useState(false);
   const { mode } = useTheme(); // re-render on theme change
   // Vehicle tag: brand orange in dark mode, near-black in light modes.
   const vehicleColor = mode === 'dark' ? '#f97316' : '#111827';
+
+  useEffect(() => {
+    if (visible && retryNote) {
+      setAccepted(true);
+      setAckedStale(true);
+    }
+  }, [visible, retryNote]);
 
   if (!lead) return null;
 
@@ -254,9 +265,14 @@ export function UnlockModal({
               </TouchableOpacity>
             ) : null}
           </View>
+          {retryNote ? (
+            <Text style={{ color: Colors.foreground, fontWeight: '700', fontSize: FontSize.sm }}>{retryNote}</Text>
+          ) : null}
           {!isFree && onPayCard ? (
             <PaymentButtons
               disabled={!accepted || (requiresAck && !ackedStale)}
+              showWallet={showWalletPay}
+              showCard={showCardPay}
               walletLabel="buy"
               onWalletPay={() => {
                 if (!accepted || (requiresAck && !ackedStale)) return;

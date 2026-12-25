@@ -1,14 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, View, Text, TextInput, TouchableOpacity, StyleSheet, Pressable, AppState } from 'react-native';
+import { Modal, View, Text, TextInput, TouchableOpacity, StyleSheet, Pressable, AppState, Platform } from 'react-native';
 import { useStripe } from '@stripe/stripe-react-native';
 import * as Haptics from 'expo-haptics';
 import { Button } from '@/components/Button';
 import { PaymentButtons } from '@/components/PaymentButtons';
 import { nabbitAlert } from '@/components/NabbitModal';
 import { walletApi, type BonusOffer, type CashAppStatus } from '@/api/wallet';
+import { buyerPayMethods, paymentMethodsFrom } from '@/lib/payMethods';
 import { ensureStripe, walletPaySheetOptions, cardDepositMethod, waitForPaymentIntent, cashAppFailureMessage, platformPayParams, paymentSheetCustomer } from '@/lib/stripePay';
 import { formatMoney } from '@/lib/money';
-import { friendlyMessage } from '@/lib/friendlyError';
 import { errorCodeOf, reportClientEvent, reportPaymentSheetError } from '@/lib/clientEvents';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Colors, FontSize, Spacing, Radius } from '@/theme';
@@ -45,13 +45,24 @@ export function TopUpSheet({
   const [custom, setCustom] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [retryNote, setRetryNote] = useState<string | null>(null);
+  const [methods, setMethods] = useState(() => buyerPayMethods(undefined));
   const pendingSecret = useRef<string | null>(null);
   const finishing = useRef(false);
 
   useEffect(() => {
     if (!visible) return;
+    setRetryNote(null);
+    setConfirming(false);
+    setBusy(false);
     walletApi.bonusOffer().then(setOffer).catch(() => setOffer(null));
-    walletApi.cashAppStatus().then(setStatus).catch(() => setStatus(null));
+    walletApi.cashAppStatus().then((next) => {
+      setStatus(next);
+      setMethods(buyerPayMethods(paymentMethodsFrom(next)));
+    }).catch(() => setStatus(null));
+    walletApi.summary().then((summary) => {
+      if (summary.paymentMethods) setMethods(buyerPayMethods(summary.paymentMethods));
+    }).catch(() => {});
   }, [visible]);
 
   const amountCents = useMemo(() => {
@@ -79,7 +90,7 @@ export function TopUpSheet({
       return false;
     }
     if (status && !status.allowed) {
-      nabbitAlert('Deposit unavailable', 'Instant deposits are not available on this account yet. Open Wallet to use a bank transfer.');
+      nabbitAlert('Deposit unavailable', 'Deposits are not available on this account yet. Please try again later.');
       return false;
     }
     if (status?.perDepositCapCents && amountCents > status.perDepositCapCents) {
@@ -96,7 +107,7 @@ export function TopUpSheet({
     try {
       const outcome = await waitForPaymentIntent(retrievePaymentIntent, clientSecret);
       if (outcome === 'canceled' || outcome === 'failed') {
-        nabbitAlert('Cash App payment not completed', 'Cash App payment was not completed. Your wallet was not changed.');
+        setRetryNote('Cash App payment was not completed. Try again or choose another method.');
         return;
       }
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -119,10 +130,21 @@ export function TopUpSheet({
       if (state !== 'active' || !pendingSecret.current || finishing.current) return;
       const secret = pendingSecret.current;
       retrievePaymentIntent(secret).then(({ paymentIntent }) => {
-        if (paymentIntent?.status === 'Succeeded' || paymentIntent?.status === 'Processing') {
+        const status = paymentIntent?.status;
+        if (status === 'Succeeded' || status === 'Processing') {
           finishCashApp(secret).catch(() => {});
+          return;
         }
-      }).catch(() => {});
+        pendingSecret.current = null;
+        setConfirming(false);
+        setBusy(false);
+        setRetryNote('Payment was not completed. Try again or choose another method.');
+      }).catch(() => {
+        pendingSecret.current = null;
+        setConfirming(false);
+        setBusy(false);
+        setRetryNote('Payment was not completed. Try again or choose another method.');
+      });
     });
     return () => sub.remove();
   }, []);
@@ -141,7 +163,7 @@ export function TopUpSheet({
           pendingSecret.current = null;
           setConfirming(false);
           reportPaymentSheetError(cashErr, 'cashapp', 'TopUpSheet', amountCents);
-          nabbitAlert('Cash App payment not completed', cashAppFailureMessage(cashErr));
+          setRetryNote(`${cashAppFailureMessage(cashErr)} Try again or choose another method.`);
           setBusy(false);
           return;
         }
@@ -159,7 +181,9 @@ export function TopUpSheet({
         );
         if (walletErr) {
           reportPaymentSheetError(walletErr, 'platform_pay', 'TopUpSheet', amountCents);
-          if (walletErr.code !== 'Canceled') nabbitAlert('Payment not completed', walletErr.message ?? 'Please try again.');
+          setRetryNote(walletErr.code === 'Canceled'
+            ? 'Payment canceled. Try again or choose another method.'
+            : 'Payment not completed. Try again or choose another method.');
           return;
         }
       } else {
@@ -179,7 +203,9 @@ export function TopUpSheet({
         const { error: payErr } = await presentPaymentSheet();
         if (payErr) {
           reportPaymentSheetError(payErr, 'card', 'TopUpSheet', amountCents);
-          if (payErr.code !== 'Canceled') nabbitAlert('Payment not completed', payErr.message ?? 'Please try again.');
+          setRetryNote(payErr.code === 'Canceled'
+            ? 'Payment canceled. Try again or choose another method.'
+            : 'Payment not completed. Try again or choose another method.');
           return;
         }
       }
@@ -192,7 +218,7 @@ export function TopUpSheet({
       const code = errorCodeOf(e, 'top_up_failed');
       reportClientEvent({ errorCode: code, step: 'top_up', screen: 'TopUpSheet', amountCents });
       if (code === 'account_on_hold' || code === 'dispute_hold') return;
-      nabbitAlert('Deposit failed', friendlyMessage(e));
+      setRetryNote('Deposit failed. Try again or choose another method.');
     } finally {
       if (!pendingSecret.current) setBusy(false);
     }
@@ -244,15 +270,20 @@ export function TopUpSheet({
           {confirming ? (
             <Text style={{ color: Colors.foreground, fontWeight: '700' }}>Confirming your deposit…</Text>
           ) : null}
+          {retryNote && !confirming ? (
+            <Text style={{ color: Colors.foreground, fontWeight: '700' }}>{retryNote}</Text>
+          ) : null}
 
           <PaymentButtons
             disabled={busy}
             busy={busy && !confirming}
-            showCashApp={status?.allowed !== false}
+            showWallet={methods.includes(Platform.OS === 'ios' ? 'applepay' : 'googlepay')}
+            showCashApp={status?.allowed !== false && methods.includes('cashapp')}
+            showCard={methods.includes('card')}
             walletLabel="topup"
-            onWalletPay={() => pay('wallet')}
-            onCashApp={() => pay('cashapp')}
-            onCard={() => pay('card')}
+            onWalletPay={() => { setRetryNote(null); pay('wallet'); }}
+            onCashApp={() => { setRetryNote(null); pay('cashapp'); }}
+            onCard={() => { setRetryNote(null); pay('card'); }}
           />
           <Button label="Cancel" variant="secondary" onPress={onClose} fullWidth />
         </Pressable>

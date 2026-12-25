@@ -11,6 +11,7 @@ import { RoleEnableCard } from '@/components/RoleEnableCard';
 import { useAuth } from '@/contexts/AuthContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import { walletApi, type BonusOffer, type CashAppStatus, type SavedCard, type WalletHistoryItem } from '@/api/wallet';
+import { buyerPayMethods, paymentMethodsFrom } from '@/lib/payMethods';
 import { FreeLeadCard } from '@/components/FreeLeadCard';
 import { ensureStripe, walletPaySheetOptions, cardDepositMethod, waitForPaymentIntent, cashAppFailureMessage, paymentSheetCustomer } from '@/lib/stripePay';
 import { Colors, FontSize, Spacing, Radius } from '@/theme';
@@ -42,7 +43,9 @@ export function WalletScreen() {
   const [offer, setOffer] = useState<BonusOffer | null>(null);
   const [cards, setCards] = useState<SavedCard[]>([]);
   const [status, setStatus] = useState<CashAppStatus | null>(null);
-  const [method, setMethod] = useState<'card' | 'cashapp' | 'bank'>('card');
+  const [method, setMethod] = useState<'card' | 'cashapp'>('card');
+  const [retryNote, setRetryNote] = useState<string | null>(null);
+  const [payMethods, setPayMethods] = useState(() => buyerPayMethods(undefined));
   const [custom, setCustom] = useState('');
   const [busy, setBusy] = useState<number | 'custom' | 'refund' | 'repay' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -64,6 +67,7 @@ export function WalletScreen() {
       setOffer(summary.bonusOffer);
       setStatus(cash);
       setCards(summary.savedCards.length ? summary.savedCards : (methods?.methods ?? []));
+      setPayMethods(buyerPayMethods(summary.paymentMethods ?? paymentMethodsFrom(cash)));
       await refreshProfile();
     } catch (e: any) {
       setError(e?.message ?? 'Could not load wallet.');
@@ -78,18 +82,18 @@ export function WalletScreen() {
   async function deposit(amountCents: number) {
     if (amountCents < 2000) { nabbitAlert('Minimum deposit', 'The minimum deposit is $20.'); return; }
     if (amountCents > 2_000_000) { nabbitAlert('Maximum deposit', 'The maximum single deposit is $20,000.'); return; }
-    const instant = method !== 'bank';
-    if (instant && status && !status.allowed) {
-      nabbitAlert('Bank deposit required', 'Instant deposits are not available on this account yet. Use bank transfer.');
+    if (status && !status.allowed) {
+      nabbitAlert('Deposit unavailable', 'Deposits are not available on this account yet. Please try again later.');
       return;
     }
-    if (instant && status?.perDepositCapCents && amountCents > status.perDepositCapCents) {
-      nabbitAlert('Deposit limit', `The most you can deposit instantly right now is ${money(status.perDepositCapCents)}. Use bank for a larger amount.`);
+    if (status?.perDepositCapCents && amountCents > status.perDepositCapCents) {
+      nabbitAlert('Deposit limit', `The most you can deposit right now is ${money(status.perDepositCapCents)}.`);
       return;
     }
     setBusy(amountCents);
     setError(null);
     setDepositPending(false);
+    setRetryNote(null);
     try {
       const apiMethod = method === 'card' ? cardDepositMethod() : method;
       const intent = await walletApi.depositIntent(amountCents, apiMethod);
@@ -100,14 +104,14 @@ export function WalletScreen() {
         const { error: cashErr } = await confirmPayment(intent.clientSecret, { paymentMethodType: 'CashApp' });
         if (cashErr) {
           reportPaymentSheetError(cashErr, 'cashapp', 'Wallet', amountCents);
-          nabbitAlert('Cash App payment not completed', cashAppFailureMessage(cashErr));
+          setRetryNote(`${cashAppFailureMessage(cashErr)} Try again or choose another method.`);
           return;
         }
         setDepositPending(true);
         const outcome = await waitForPaymentIntent(retrievePaymentIntent, intent.clientSecret);
         if (outcome === 'canceled' || outcome === 'failed') {
           setDepositPending(false);
-          nabbitAlert('Cash App payment not completed', 'Cash App payment was not completed. Your wallet was not changed.');
+          setRetryNote('Cash App payment was not completed. Try again or choose another method.');
           return;
         }
         let credited = false;
@@ -132,7 +136,7 @@ export function WalletScreen() {
         ...walletPaySheetOptions('payment'),
         paymentIntentClientSecret: intent.clientSecret,
         ...paymentSheetCustomer(intent),
-        allowsDelayedPaymentMethods: method === 'bank',
+        allowsDelayedPaymentMethods: false,
         applePay: method === 'card' && Platform.OS === 'ios' ? { merchantCountryCode: 'US' } : undefined,
         googlePay: method === 'card' && Platform.OS === 'android' ? { merchantCountryCode: 'US', testEnv: __DEV__ } : undefined,
       });
@@ -144,22 +148,20 @@ export function WalletScreen() {
       const { error: payErr } = await presentPaymentSheet();
       if (payErr) {
         reportPaymentSheetError(payErr, method === 'card' ? (Platform.OS === 'ios' ? 'apple_pay' : 'google_pay') : method, 'Wallet', amountCents);
-        if (payErr.code !== 'Canceled') nabbitAlert('Payment not completed', payErr.message ?? 'Please try again.');
+        setRetryNote(payErr.code === 'Canceled'
+          ? 'Payment canceled. Try again or choose another method.'
+          : 'Payment not completed. Try again or choose another method.');
         return;
       }
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       await load();
-      nabbitAlert(
-        method === 'bank' ? 'Bank transfer started' : 'Deposit received',
-        method === 'bank'
-          ? 'Bank transfers take 1–4 business days. Your balance updates when the deposit settles.'
-          : 'Funds are being added to your wallet.',
-      );
+      nabbitAlert('Deposit received', 'Funds are being added to your wallet.');
     } catch (e: any) {
       reportClientEvent({ errorCode: errorCodeOf(e, 'top_up_failed'), step: 'top_up', screen: 'Wallet', amountCents });
-      nabbitAlert('Deposit failed', e?.message ?? 'Please try again.');
+      setRetryNote('Deposit failed. Try again or choose another method.');
     } finally {
       setBusy(null);
+      setDepositPending(false);
     }
   }
 
@@ -295,11 +297,10 @@ export function WalletScreen() {
                 {([
                   ['card', Platform.OS === 'ios' ? 'Apple Pay / Card' : 'Google Pay / Card'],
                   ['cashapp', 'Cash App'],
-                  ['bank', 'Bank'],
-                ] as const).map(([key, label]) => (
+                ] as const).filter(([key]) => key === 'card' ? payMethods.includes('card') || payMethods.includes('applepay') || payMethods.includes('googlepay') : payMethods.includes('cashapp')).map(([key, label]) => (
                   <TouchableOpacity
                     key={key}
-                    onPress={() => setMethod(key)}
+                    onPress={() => { setMethod(key); setRetryNote(null); }}
                     style={[styles.method, { borderColor: method === key ? Colors.orange : Colors.border2, backgroundColor: method === key ? Colors.glowBg : Colors.panel2 }]}
                     accessibilityRole="button"
                     accessibilityLabel={label}
@@ -309,10 +310,13 @@ export function WalletScreen() {
                 ))}
               </View>
               <Text style={{ color: Colors.muted, fontSize: FontSize.xs }}>
-                {method === 'cashapp' ? 'Approve in Cash App within 1 hour.' : method === 'bank' ? 'Takes 1–4 business days.' : 'Pay instantly with Apple Pay, Google Pay, or a card.'}
+                {method === 'cashapp' ? 'Approve in Cash App Pay.' : 'Pay instantly with Apple Pay, Google Pay, or a card.'}
               </Text>
               {depositPending ? (
                 <Text style={{ color: Colors.foreground, fontSize: FontSize.sm, fontWeight: '700' }}>Confirming your deposit…</Text>
+              ) : null}
+              {retryNote && !depositPending ? (
+                <Text style={{ color: Colors.foreground, fontSize: FontSize.sm, fontWeight: '700' }}>{retryNote}</Text>
               ) : null}
               <View style={styles.amountRow}>
                 {[2500, 5000, 10000, 20000].map((cents) => (

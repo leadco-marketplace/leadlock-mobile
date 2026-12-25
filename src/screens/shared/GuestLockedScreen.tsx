@@ -56,7 +56,7 @@ const CONTENT: Record<TabKey, {
     headline: 'Fund once, unlock in one tap',
     desc:     'Keep a balance so every lead is ready when it drops:',
     bullets:  [
-      'Deposit with Apple Pay, Google Pay, card, or bank',
+      'Deposit with Apple Pay, Google Pay, Cash App, or a card',
       'See bonus offers and wallet history',
       'Refund unused balance back to the original method',
     ],

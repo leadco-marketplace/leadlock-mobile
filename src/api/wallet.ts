@@ -19,7 +19,7 @@
 import { request, requestOptional } from './client';
 import { profileApi } from '@/lib/api';
 
-export type DepositMethod = 'cashapp' | 'applepay' | 'googlepay' | 'bank';
+export type DepositMethod = 'cashapp' | 'applepay' | 'googlepay';
 
 export type CashAppStatus = {
   blocked?: boolean;
@@ -29,6 +29,7 @@ export type CashAppStatus = {
   remainingCents?: number;
   owedCents: number;
   chargebackSuspended?: boolean;
+  paymentMethods?: string[];
 };
 
 export type BonusOffer = {
@@ -68,6 +69,7 @@ export type WalletSummary = {
   connectStatus?: string | null;
   payoutsEnabled?: boolean;
   freeLeadCredits: FreeLeadCredits;
+  paymentMethods?: string[];
 };
 
 export type SavedCard = {
@@ -245,6 +247,7 @@ export const walletApi = {
         connectStatus: earnings?.connectStatus ?? null,
         payoutsEnabled: earnings?.payoutsEnabled,
         freeLeadCredits: asFreeLeadCredits(remote.freeLeadCredits),
+        paymentMethods: Array.isArray(remote.paymentMethods) ? remote.paymentMethods.map(String) : undefined,
       };
     }
 

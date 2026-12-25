@@ -53,7 +53,7 @@ export function AccountScreen() {
   const [cashAppAllowed,  setCashAppAllowed]  = useState(false);
   const [cashAppMaxCents, setCashAppMaxCents] = useState(0);
   const [owedCents,       setOwedCents]       = useState(0);
-  const [depositMethod,   setDepositMethod]   = useState<'googlepay' | 'cashapp' | 'bank'>('googlepay');
+  const [depositMethod,   setDepositMethod]   = useState<'googlepay' | 'cashapp'>('googlepay');
   const [repaying,        setRepaying]        = useState(false);
   const [topUpOpen,       setTopUpOpen]       = useState(false);
   const [bonusCents,      setBonusCents]      = useState(0);
@@ -73,7 +73,7 @@ export function AccountScreen() {
       setCashAppAllowed(!!body.allowed);
       setCashAppMaxCents(Number(body.perDepositCapCents) || 0);
       setOwedCents(Number(body.owedCents) || 0);
-      if (!body.allowed) setDepositMethod('bank');
+      if (!body.allowed) setDepositMethod('googlepay');
     } catch { /* non-fatal — Card / Google Pay stays the default until status loads */ }
   }
 
@@ -157,24 +157,23 @@ export function AccountScreen() {
     }
   }
 
-  // ── Add funds — NATIVE Stripe PaymentSheet (card / Google Pay, Cash App, ACH)
+  // ── Add funds — NATIVE Stripe PaymentSheet (card / Google Pay, Cash App)
   // Fetches a PaymentIntent client secret from /api/wallet/deposit-intent and
   // presents Stripe's in-app sheet instead of opening a browser Checkout:
   //   • Card / Google Pay → PaymentIntent payment_method_types ['card'];
   //     PaymentSheet shows card entry and, when googlePay is set, Google Pay.
   //   • Cash App → app-to-app handoff to the Cash App app, back into ours.
-  //   • Bank     → native us_bank_account bank-connect sheet (ACH).
   // The Stripe webhook credits the wallet on payment_intent.succeeded (card /
-  // Google Pay / Cash App ~instant; ACH settles in 1–4 business days). Server
+  // Google Pay / Cash App). Server
   // enforces the instant-funding earned-trust caps — the on-device check below
   // is just instant feedback.
   async function handleAddCredits(amountCents: number) {
-    const method: 'googlepay' | 'cashapp' | 'bank' = cashAppAllowed ? depositMethod : 'bank';
+    const method: 'googlepay' | 'cashapp' = cashAppAllowed ? depositMethod : 'googlepay';
     // Card / Google Pay + Cash App share the same instant-funding per-deposit cap.
     if ((method === 'cashapp' || method === 'googlepay') && cashAppMaxCents > 0 && amountCents > cashAppMaxCents) {
       nabbitAlert(
         method === 'googlepay' ? 'Card / Google Pay Limit' : 'Cash App Limit',
-        `The most you can deposit instantly right now is $${(cashAppMaxCents / 100).toFixed(2)}. Use your bank for a larger amount.`,
+        `The most you can deposit right now is $${(cashAppMaxCents / 100).toFixed(2)}.`,
       );
       return;
     }
@@ -225,8 +224,7 @@ export function AccountScreen() {
         merchantDisplayName: 'Nabbit Marketplace',
         paymentIntentClientSecret: clientSecret,
         returnURL: `${scheme}://stripe-redirect`,
-        // REQUIRED for ACH (us_bank_account) — funds settle after the sheet closes.
-        allowsDelayedPaymentMethods: true,
+        allowsDelayedPaymentMethods: false,
         // Android: Google Pay + card entry. stripe-react-native 0.50.3 expects
         // GooglePayParams { merchantCountryCode, testEnv? }. Card collection
         // comes from the PaymentIntent (method 'googlepay' → ['card']); this
@@ -255,14 +253,7 @@ export function AccountScreen() {
       // Payment authorized. The webhook credits the wallet once it settles.
       await refreshProfile();
       await loadCashAppStatus();
-      if (method === 'bank') {
-        nabbitAlert(
-          '✅ Bank transfer started',
-          'Your deposit is on its way. Bank transfers (ACH) take 1–4 business days to clear — your balance updates automatically once it settles.',
-        );
-      } else {
-        nabbitAlert('✅ Deposit received', "We're adding the funds to your balance now.");
-      }
+      nabbitAlert('Deposit received', "We're adding the funds to your balance now.");
     } catch (e: any) {
       reportClientEvent({ errorCode: errorCodeOf(e, 'top_up_failed'), step: 'top_up', screen: 'Account', amountCents });
       nabbitAlert('Error', e.message ?? 'Network error. Please try again.');

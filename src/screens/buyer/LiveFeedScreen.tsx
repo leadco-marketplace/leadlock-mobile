@@ -7,6 +7,7 @@ import { StackActions } from '@react-navigation/native';
 import { supabase } from '@/lib/supabase';
 import { leadsApi, paymentsApi, preferencesApi, Lead, Preference, BuyerLocation } from '@/lib/api';
 import { walletApi, type BonusOffer } from '@/api/wallet';
+import { buyerPayMethods, paymentMethodsFrom } from '@/lib/payMethods';
 import { leadPaymentsApi } from '@/api/payments';
 import { ensureStripe, walletPaySheetOptions, platformPayParams, paymentSheetCustomer } from '@/lib/stripePay';
 import { useStripe } from '@stripe/stripe-react-native';
@@ -71,6 +72,8 @@ export function LiveFeedScreen({
   const [refreshing,    setRefreshing]   = useState(false);
   const [unlocking,     setUnlocking]    = useState<string | null>(null);
   const [confirmingPurchase, setConfirmingPurchase] = useState(false);
+  const [payRetryNote, setPayRetryNote] = useState<string | null>(null);
+  const [leadPayMethods, setLeadPayMethods] = useState(() => buyerPayMethods(undefined));
   const [cashAppOk, setCashAppOk] = useState(true);
   const pendingCashApp = useRef<{ lead: Lead; purchaseId: string; clientSecret: string } | null>(null);
   const finishingCashApp = useRef(false);
@@ -232,6 +235,9 @@ export function LiveFeedScreen({
       // balance chip only updated after an unrelated action.
       refreshProfile();
       walletApi.bonusOffer().then(setBonusOffer).catch(() => setBonusOffer(null));
+      walletApi.summary().then((summary) => {
+        if (summary.paymentMethods) setLeadPayMethods(buyerPayMethods(summary.paymentMethods));
+      }).catch(() => {});
       // Pick up a highlight that was emitted before this screen got focus
       // (cold-start: emit fires before LiveFeedScreen subscribes).
       const pending = notificationEvents.consume();
@@ -436,7 +442,9 @@ export function LiveFeedScreen({
           }
           if (st.status === 'paid') { paid = true; break; }
           if (st.status === 'failed') {
-            nabbitAlert('Lead not unlocked', leadUnlockFailureMessage(st));
+            setConfirmingPurchase(false);
+            setPayRetryNote('Payment was not completed. Try again or choose another method.');
+            setModalLead(lead);
             return;
           }
         } catch { /* webhook may still be catching up */ }
@@ -460,8 +468,18 @@ export function LiveFeedScreen({
       retrievePaymentIntent(pending.clientSecret).then(({ paymentIntent }) => {
         if (paymentIntent?.status === 'Succeeded' || paymentIntent?.status === 'Processing') {
           finishCashAppPurchase(pending.lead, pending.purchaseId).catch(() => {});
+          return;
         }
-      }).catch(() => {});
+        pendingCashApp.current = null;
+        setConfirmingPurchase(false);
+        setPayRetryNote('Payment was not completed. Try again or choose another method.');
+        setModalLead(pending.lead);
+      }).catch(() => {
+        pendingCashApp.current = null;
+        setConfirmingPurchase(false);
+        setPayRetryNote('Payment was not completed. Try again or choose another method.');
+        setModalLead(pending.lead);
+      });
     });
     return () => sub.remove();
   }, []);
@@ -469,6 +487,8 @@ export function LiveFeedScreen({
   async function tryCardPurchase(lead: Lead, kind: 'wallet' | 'card' | 'cashapp' = 'card') {
     try {
       const intent = await paymentsApi.createCardIntent(lead.id, kind === 'cashapp' ? 'cashapp' : undefined);
+      const offered = paymentMethodsFrom(intent);
+      if (offered) setLeadPayMethods(buyerPayMethods(offered));
       if (kind === 'cashapp' && intent.method !== 'cashapp') {
         setCashAppOk(false);
         nabbitAlert('Cash App Pay unavailable', 'Cash App Pay is not available for lead checkout yet. Pay with Apple Pay, Google Pay, or a card.');
@@ -484,7 +504,8 @@ export function LiveFeedScreen({
           pendingCashApp.current = null;
           setConfirmingPurchase(false);
           reportPaymentSheetError(cashErr, 'cashapp', 'LiveFeed', intent.amountCents);
-          nabbitAlert('Cash App payment not completed', 'Cash App payment was not completed. You were not charged.');
+          setPayRetryNote('Cash App payment was not completed. Try again or choose another method.');
+          setModalLead(lead);
           return;
         }
         await finishCashAppPurchase(lead, intent.purchaseId);
@@ -498,9 +519,10 @@ export function LiveFeedScreen({
         );
         if (walletErr) {
           reportPaymentSheetError(walletErr, 'platform_pay', 'LiveFeed', intent.amountCents);
-          if (walletErr.code !== 'Canceled') {
-            nabbitAlert('Payment not completed', walletErr.message ?? 'Please try again.');
-          }
+          setPayRetryNote(walletErr.code === 'Canceled'
+            ? 'Payment canceled. Try again or choose another method.'
+            : 'Payment not completed. Try again or choose another method.');
+          setModalLead(lead);
           return;
         }
       } else {
@@ -521,9 +543,10 @@ export function LiveFeedScreen({
       const { error: payErr } = await presentPaymentSheet();
       if (payErr) {
         reportPaymentSheetError(payErr, 'card', 'LiveFeed', intent.amountCents);
-        if (payErr.code !== 'Canceled') {
-          nabbitAlert('Payment not completed', payErr.message ?? 'Please try again.');
-        }
+        setPayRetryNote(payErr.code === 'Canceled'
+          ? 'Payment canceled. Try again or choose another method.'
+          : 'Payment not completed. Try again or choose another method.');
+        setModalLead(lead);
         return;
       }
       }
@@ -542,7 +565,8 @@ export function LiveFeedScreen({
           if (st.status === 'paid') { paid = true; break; }
           if (st.status === 'failed') {
             reportClientEvent({ errorCode: st.failureReason || 'payment_failed', step: 'payment', screen: 'LiveFeed', amountCents: intent.amountCents });
-            nabbitAlert('Lead not unlocked', leadUnlockFailureMessage(st));
+            setPayRetryNote(`${leadUnlockFailureMessage(st)} Try again or choose another method.`);
+            setModalLead(lead);
             return;
           }
         } catch { /* webhook may still be catching up */ }
@@ -577,8 +601,11 @@ export function LiveFeedScreen({
         return;
       } else {
         reportClientEvent({ errorCode: errorCodeOf(ce, 'payment_failed'), step: 'payment', screen: 'LiveFeed', amountCents: lead.buyer_price_cents ?? lead.price_cents });
-        nabbitAlert('Payment error', friendlyMessage(ce, 'Something went wrong. Please try again.'));
+        setPayRetryNote('Payment was not completed. Try again or choose another method.');
+        setModalLead(lead);
       }
+    } finally {
+      if (!pendingCashApp.current) setConfirmingPurchase(false);
     }
   }
 
@@ -678,6 +705,11 @@ export function LiveFeedScreen({
           <Text style={{ color: Colors.foreground, fontWeight: '700' }}>Confirming your purchase…</Text>
         </View>
       ) : null}
+      {payRetryNote && !confirmingPurchase && !modalLead ? (
+        <View style={styles.errorBanner}>
+          <Text style={{ color: Colors.foreground, fontWeight: '700' }}>{payRetryNote}</Text>
+        </View>
+      ) : null}
 
       <FlatList
         ref={flatListRef}
@@ -734,8 +766,11 @@ export function LiveFeedScreen({
       visible={modalLead !== null}
       walletCents={profile?.credits_cents ?? 0}
       bonusTitle={bonusOffer ? (bonusOffer.title || 'Deposit and get a bonus') : null}
-      showCashApp={cashAppOk}
-      onCancel={() => setModalLead(null)}
+      showCashApp={cashAppOk && leadPayMethods.includes('cashapp')}
+      showWalletPay={leadPayMethods.includes(Platform.OS === 'ios' ? 'applepay' : 'googlepay')}
+      showCardPay={leadPayMethods.includes('card')}
+      retryNote={payRetryNote}
+      onCancel={() => { setModalLead(null); setPayRetryNote(null); }}
       onConfirm={() => {
         const lead = modalLead!;
         setModalLead(null);

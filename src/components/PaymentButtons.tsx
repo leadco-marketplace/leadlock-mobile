@@ -8,6 +8,8 @@ export function PaymentButtons({
   disabled,
   busy,
   showCashApp,
+  showWallet = true,
+  showCard = true,
   walletLabel,
   onWalletPay,
   onCashApp,
@@ -16,6 +18,8 @@ export function PaymentButtons({
   disabled?: boolean;
   busy?: boolean;
   showCashApp?: boolean;
+  showWallet?: boolean;
+  showCard?: boolean;
   walletLabel: 'topup' | 'buy';
   onWalletPay: () => void;
   onCashApp?: () => void;
@@ -36,7 +40,7 @@ export function PaymentButtons({
   return (
     <View style={{ gap: Spacing.sm }}>
       {busy ? <ActivityIndicator color={Colors.accent} /> : null}
-      {walletReady ? (
+      {showWallet && walletReady ? (
         <PlatformPayButton
           onPress={onWalletPay}
           disabled={blocked}
@@ -72,6 +76,7 @@ export function PaymentButtons({
           <Text style={{ color: '#000', fontWeight: '800', fontSize: FontSize.md }}>Cash App Pay</Text>
         </TouchableOpacity>
       ) : null}
+      {showCard ? (
       <TouchableOpacity
         onPress={onCard}
         disabled={blocked}
@@ -91,6 +96,7 @@ export function PaymentButtons({
       >
         <Text style={{ color: Colors.foreground, fontWeight: '800', fontSize: FontSize.md }}>Pay with card</Text>
       </TouchableOpacity>
+      ) : null}
     </View>
   );
 }
