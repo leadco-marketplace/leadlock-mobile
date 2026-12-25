@@ -11,6 +11,7 @@ import { RoleEnableCard } from '@/components/RoleEnableCard';
 import { useAuth } from '@/contexts/AuthContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import { walletApi, type BonusOffer, type CashAppStatus, type SavedCard, type WalletHistoryItem } from '@/api/wallet';
+import { FreeLeadCard } from '@/components/FreeLeadCard';
 import { ensureStripe, walletPaySheetOptions, cardDepositMethod, waitForPaymentIntent, cashAppFailureMessage, paymentSheetCustomer } from '@/lib/stripePay';
 import { Colors, FontSize, Spacing, Radius } from '@/theme';
 import { nabbitAlert } from '@/components/NabbitModal';
@@ -247,6 +248,8 @@ export function WalletScreen() {
       {loading ? <SkeletonList /> : (
         <>
           {error ? <Text style={{ color: Colors.danger }}>{error}</Text> : null}
+
+          <FreeLeadCard />
 
           <View style={[styles.hero, { backgroundColor: Colors.panel, borderColor: Colors.borderOrange }]}>
             {canBuy && (

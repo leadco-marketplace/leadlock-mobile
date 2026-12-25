@@ -51,6 +51,11 @@ export type WalletHistoryItem = {
   status?: string;
 };
 
+export type FreeLeadCredits = {
+  count: number;
+  expiresAt: string | null;
+};
+
 export type WalletSummary = {
   balanceCents: number;
   bonusCents: number;
@@ -62,6 +67,7 @@ export type WalletSummary = {
   savedCards: SavedCard[];
   connectStatus?: string | null;
   payoutsEnabled?: boolean;
+  freeLeadCredits: FreeLeadCredits;
 };
 
 export type SavedCard = {
@@ -82,6 +88,13 @@ export type ProviderEarnings = {
   payoutsSuspended: boolean;
   hasConnectAccount: boolean;
 };
+
+function asFreeLeadCredits(raw: any): FreeLeadCredits {
+  const count = Number(raw?.count ?? 0);
+  const expiresAt = typeof raw?.expiresAt === 'string' ? raw.expiresAt : null;
+  if (!Number.isFinite(count) || count <= 0) return { count: 0, expiresAt: null };
+  return { count, expiresAt };
+}
 
 function mapCard(raw: any): SavedCard {
   return {
@@ -231,6 +244,7 @@ export const walletApi = {
         savedCards: (remote.savedCards ?? []).map(mapCard),
         connectStatus: earnings?.connectStatus ?? null,
         payoutsEnabled: earnings?.payoutsEnabled,
+        freeLeadCredits: asFreeLeadCredits(remote.freeLeadCredits),
       };
     }
 
@@ -246,6 +260,7 @@ export const walletApi = {
       savedCards: [],
       connectStatus: earnings?.connectStatus ?? null,
       payoutsEnabled: earnings?.payoutsEnabled,
+      freeLeadCredits: { count: 0, expiresAt: null },
     };
   },
 };

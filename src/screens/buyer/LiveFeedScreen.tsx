@@ -13,6 +13,7 @@ import { useStripe } from '@stripe/stripe-react-native';
 import * as Haptics from 'expo-haptics';
 import { SkeletonList } from '@/components/Skeleton';
 import { BuyNavPills, type BuySegment } from '@/components/BuyNavPills';
+import { FreeLeadCard } from '@/components/FreeLeadCard';
 import { LeadCard }      from '@/components/LeadCard';
 import { UnlockModal }   from '@/components/UnlockModal';
 import { ScreenShell }   from '@/components/ScreenShell';
@@ -650,6 +651,8 @@ export function LiveFeedScreen({
       {segment && onSegment ? (
         <BuyNavPills segment={segment} onSegment={onSegment} matchCount={matchCount} />
       ) : null}
+
+      <FreeLeadCard />
 
       {/* ── Guest banner ───────────────────────────────────────────── */}
       {isGuest && (

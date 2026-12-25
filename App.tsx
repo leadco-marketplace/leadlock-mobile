@@ -16,6 +16,8 @@ import { profileApi } from '@/lib/api';
 import { registerForPushNotifications } from '@/lib/pushRegister';
 import { isAccountHeld, noteAccountHoldError, setAccountHeld, subscribeAccountHold } from '@/lib/accountHold';
 import { AccountHoldScreen } from '@/screens/shared/AccountHoldScreen';
+import { VersionGate } from '@/components/VersionGate';
+import { whenVersionGateAllowsNavigation } from '@/lib/versionGateState';
 import { notificationEvents } from '@/lib/notificationEvents';
 import * as Sentry from '@sentry/react-native';
 
@@ -117,12 +119,21 @@ function PushResponseHandler() {
       const purchaseId = data?.purchaseId as string | undefined;
 
       const tryNavigate = (fn: () => void) => {
-        if (navigationRef.current?.isReady()) {
-          fn();
-        } else {
-          setTimeout(() => tryNavigate(fn), 200);
-        }
+        whenVersionGateAllowsNavigation(() => {
+          if (navigationRef.current?.isReady()) {
+            fn();
+          } else {
+            setTimeout(() => tryNavigate(fn), 200);
+          }
+        });
       };
+
+      // Win-back push: open the wallet or a lead after the version gate allows it.
+      if (type === 'winback') {
+        const url = typeof data?.url === 'string' ? data.url : '';
+        tryNavigate(() => openWinbackUrl(url));
+        return;
+      }
 
       // ── Provider: their submitted lead was purchased ───────────────────────
       if (type === 'lead_sold') {
@@ -229,6 +240,28 @@ async function recheckAccountHold() {
   }
 }
 
+function openWinbackUrl(url: string) {
+  const nav = navigationRef.current as any;
+  if (!nav) return;
+  const raw = url.trim();
+  const lower = raw.toLowerCase();
+  if (lower.includes('wallet')) {
+    nav.navigate('MainTabs', { screen: 'Wallet' });
+    return;
+  }
+  const leadMatch = raw.match(/(?:lead|leads)\/([A-Za-z0-9-]+)/i)
+    ?? raw.match(/[?&]leadId=([A-Za-z0-9-]+)/i);
+  const purchaseMatch = raw.match(/[?&]purchaseId=([A-Za-z0-9-]+)/i);
+  if (leadMatch?.[1]) {
+    nav.navigate('MainTabs', { screen: 'Buy' });
+    setTimeout(() => {
+      nav.navigate('LeadDetail', { leadId: leadMatch[1], purchaseId: purchaseMatch?.[1] });
+    }, 100);
+    return;
+  }
+  nav.navigate('MainTabs', { screen: 'Buy' });
+}
+
 function HeldOrApp() {
   const [held, setHeld] = React.useState(isAccountHeld());
   React.useEffect(() => subscribeAccountHold(setHeld), []);
@@ -265,7 +298,9 @@ function App() {
           <AuthProvider>
             <StatusBar style="auto" />
             <StripeRedirectHandler />
-            <HeldOrApp />
+            <VersionGate>
+              <HeldOrApp />
+            </VersionGate>
             <NabbitModalHost />
           </AuthProvider>
         </ThemeProvider>

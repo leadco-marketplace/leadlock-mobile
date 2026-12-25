@@ -13,6 +13,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { BuyNavPills, type BuySegment } from '@/components/BuyNavPills';
 import { BuyerResultsDashboard } from '@/components/BuyerResultsDashboard';
+import { FreeLeadCard } from '@/components/FreeLeadCard';
 import { outcomeLabel, readJobOutcomes, type JobOutcome } from '@/lib/jobOutcomes';
 function formatPrice(cents: number) { return `$${(cents / 100).toFixed(2)}`; }
 
@@ -211,6 +212,7 @@ export function MyLeadsScreen({
     return (
       <ScreenShell title="My Leads" scrollable={false}>
         {segment && onSegment ? <BuyNavPills segment={segment} onSegment={onSegment} /> : null}
+        <FreeLeadCard />
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
           <ActivityIndicator color={Colors.orange} size="large" />
         </View>
@@ -226,6 +228,7 @@ export function MyLeadsScreen({
       scrollable={false}
     >
       {segment && onSegment ? <BuyNavPills segment={segment} onSegment={onSegment} /> : null}
+      <FreeLeadCard />
       <BuyerResultsDashboard />
       <TouchableOpacity
         onPress={() => navigation.navigate('CallStats')}
