@@ -17,6 +17,7 @@ import { Linking } from 'react-native';
 import { nabbitAlert } from '@/components/NabbitModal';
 import { reportClientEvent } from '@/lib/clientEvents';
 import { JobResultCard } from '@/components/JobResultCard';
+import { isFreeLeadPurchase } from '@/lib/freeLead';
 import { ReportProblemLink } from '@/components/ReportProblemSheet';
 
 const BASE = (Constants.expoConfig?.extra?.apiBaseUrl as string) ?? 'https://www.nabbitmarketplace.com';
@@ -1304,8 +1305,14 @@ export function LeadDetailScreen() {
               ) : null}
             </View>
             <View style={styles.priceBadge}>
-              <Text style={[styles.priceLabel, { color: Colors.muted }]}>PAID</Text>
-              <Text style={[styles.priceValue, { color: Colors.foreground }]}>{formatPrice(price)}</Text>
+              {isFreeLeadPurchase(lead) ? (
+                <Text style={[styles.priceValue, { color: Colors.good }]}>Free lead</Text>
+              ) : (
+                <>
+                  <Text style={[styles.priceLabel, { color: Colors.muted }]}>PAID</Text>
+                  <Text style={[styles.priceValue, { color: Colors.foreground }]}>{formatPrice(price)}</Text>
+                </>
+              )}
             </View>
           </View>
 
@@ -1530,6 +1537,7 @@ export function LeadDetailScreen() {
         <JobResultCard
           purchaseId={lead.purchase_id}
           paidCents={price}
+          isFreeLead={isFreeLeadPurchase(lead)}
           initialOutcome={lead.job_outcome}
           initialRevenueCents={lead.job_revenue_cents}
         />

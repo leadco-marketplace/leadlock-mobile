@@ -22,11 +22,13 @@ import { formatMoney } from '@/lib/money';
 export function JobResultCard({
   purchaseId,
   paidCents,
+  isFreeLead = false,
   initialOutcome,
   initialRevenueCents,
 }: {
   purchaseId: string;
   paidCents: number;
+  isFreeLead?: boolean;
   initialOutcome?: JobOutcome | null;
   initialRevenueCents?: number | null;
 }) {
@@ -149,7 +151,9 @@ export function JobResultCard({
       <View style={[styles.box, { backgroundColor: Colors.panel, borderColor: Colors.borderOrange, shadowColor: Colors.glowColor }]}>
         <Text style={[styles.kicker, { color: Colors.muted }]}>JOB RESULT</Text>
         <Text style={[styles.paidLine, { color: Colors.foreground }]}>
-          Paid {formatMoney(paidCents)} <Text style={{ color: Colors.muted, fontWeight: '600' }}>incl. fee</Text>
+          {isFreeLead
+            ? 'Free lead'
+            : <>Paid {formatMoney(paidCents)} <Text style={{ color: Colors.muted, fontWeight: '600' }}>incl. fee</Text></>}
         </Text>
         <Animated.View style={{ transform: [{ scale: pop }], opacity: pop }}>
           <Text style={[styles.confirmTitle, { color: Colors.foreground }]}>
@@ -172,7 +176,9 @@ export function JobResultCard({
     <View style={[styles.box, { backgroundColor: Colors.panel, borderColor: Colors.border, shadowColor: Colors.glowColor }]}>
       <Text style={[styles.title, { color: Colors.foreground }]}>Mark job result</Text>
       <Text style={[styles.paidLine, { color: Colors.foreground }]}>
-        You paid {formatMoney(paidCents)} <Text style={{ color: Colors.muted, fontWeight: '600' }}>incl. fee</Text>
+        {isFreeLead
+          ? 'Free lead'
+          : <>You paid {formatMoney(paidCents)} <Text style={{ color: Colors.muted, fontWeight: '600' }}>incl. fee</Text></>}
       </Text>
       <Text style={[styles.subtitle, { color: Colors.muted }]}>
         Tell us how this lead went. Your earnings stay private.

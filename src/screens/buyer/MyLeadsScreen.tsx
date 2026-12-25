@@ -16,6 +16,8 @@ import { BuyerResultsDashboard } from '@/components/BuyerResultsDashboard';
 import { TourTarget } from '@/components/TourTarget';
 import { FreeLeadCard } from '@/components/FreeLeadCard';
 import { outcomeLabel, readJobOutcomes, type JobOutcome } from '@/lib/jobOutcomes';
+import { isFreeLeadPurchase } from '@/lib/freeLead';
+import { buyerStatsEvents } from '@/lib/buyerStatsEvents';
 function formatPrice(cents: number) { return `$${(cents / 100).toFixed(2)}`; }
 
 /** Amount the buyer actually paid, including the platform fee. */
@@ -45,8 +47,14 @@ function PurchasedCard({ lead, outcome }: { lead: PurchasedLead; outcome: JobOut
           </Text>
         </View>
         <View style={{ alignItems: 'flex-end' }}>
-          <Text style={[styles.price, { color: Colors.foreground }]}>{formatPrice(pricePaidCents(lead))}</Text>
-          <Text style={[styles.paidHint, { color: Colors.muted }]}>Paid, incl. fee</Text>
+          {isFreeLeadPurchase(lead) ? (
+            <Text style={[styles.price, { color: Colors.good }]}>Free lead</Text>
+          ) : (
+            <>
+              <Text style={[styles.price, { color: Colors.foreground }]}>{formatPrice(pricePaidCents(lead))}</Text>
+              <Text style={[styles.paidHint, { color: Colors.muted }]}>Paid, incl. fee</Text>
+            </>
+          )}
           <Text style={[styles.unlockedLabel, { color: Colors.accent }]}>✓ Unlocked</Text>
           <Text style={[styles.outcomeBadge, { color: badgeColor, borderColor: badgeColor }]}>{badge}</Text>
           {lead.report_status ? (
@@ -148,6 +156,11 @@ export function MyLeadsScreen({
     const retry = setTimeout(() => loadRef.current?.(true), 2000);
     return () => clearTimeout(retry);
   }, [load]));
+
+  useEffect(() => buyerStatsEvents.subscribe(() => {
+    loadRef.current?.(true);
+    refreshProfile();
+  }), [refreshProfile]);
 
   // Reload when the app comes back to the foreground — covers the case where
   // the user went through a Stripe checkout in Safari and returned via deep link.
