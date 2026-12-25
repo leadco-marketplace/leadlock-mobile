@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { onBuySegment } from '@/lib/tour';
+import { consumePendingMyLeadsSegment } from '@/lib/callReminder';
 import { LiveFeedScreen } from '@/screens/buyer/LiveFeedScreen';
 import { MyLeadsScreen } from '@/screens/buyer/MyLeadsScreen';
 import { RoleEnableCard } from '@/components/RoleEnableCard';
@@ -13,7 +14,13 @@ export function BuyHomeScreen() {
   const canBuy = isGuest || !!profile?.can_buy || profile?.role === 'buyer' || profile?.role === 'admin';
   const [segment, setSegment] = useState<BuySegment>(isGuest ? 'all' : 'matches');
 
-  useEffect(() => onBuySegment((next) => setSegment(next)), []);
+  useEffect(() => onBuySegment((next) => {
+    setSegment(next);
+    if (next === 'mine') consumePendingMyLeadsSegment();
+  }), []);
+  useEffect(() => {
+    if (consumePendingMyLeadsSegment()) setSegment('mine');
+  }, []);
 
   if (!canBuy) {
     return (

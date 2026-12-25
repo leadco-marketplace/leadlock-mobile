@@ -20,6 +20,13 @@ import { VersionGate } from '@/components/VersionGate';
 import { whenVersionGateAllowsNavigation } from '@/lib/versionGateState';
 import { isWalletDeepLink } from '@/lib/walletDeepLink';
 import { notificationEvents } from '@/lib/notificationEvents';
+import {
+  flushPendingCallReminder,
+  isCallReminderNotification,
+  parseCallReminderTarget,
+  queueCallReminder,
+  setCallReminderSignedIn,
+} from '@/lib/callReminder';
 import * as Sentry from '@sentry/react-native';
 
 // ── Error monitoring (Sentry) ──────────────────────────────────────────────
@@ -111,13 +118,25 @@ function PushRegistrar() {
  * highlight the card without relying on React Navigation route params.
  */
 function PushResponseHandler() {
+  const { session, loading } = useAuth();
+  const sessionRef = useRef(session);
+  const loadingRef = useRef(loading);
+  sessionRef.current = session;
+  loadingRef.current = loading;
+
+  useEffect(() => {
+    setCallReminderSignedIn(!!session && !loading);
+  }, [session, loading]);
+
   useEffect(() => {
     function handleResponse(response: Notifications.NotificationResponse | null) {
       if (!response) return;
-      const data       = response.notification.request.content.data as Record<string, unknown>;
+      const content    = response.notification.request.content;
+      const data       = (content.data ?? {}) as Record<string, unknown>;
       const type       = data?.type       as string | undefined;
       const leadId     = data?.leadId     as string | undefined;
       const purchaseId = data?.purchaseId as string | undefined;
+      const title      = typeof content.title === 'string' ? content.title : '';
 
       const tryNavigate = (fn: () => void) => {
         whenVersionGateAllowsNavigation(() => {
@@ -133,6 +152,19 @@ function PushResponseHandler() {
       if (type === 'winback') {
         const url = typeof data?.url === 'string' ? data.url : '';
         tryNavigate(() => openWinbackUrl(url));
+        return;
+      }
+
+      // Call reminder: open this purchased lead (phone + call button).
+      if (isCallReminderNotification(data, title)) {
+        queueCallReminder(
+          parseCallReminderTarget(data),
+          response.notification.request.identifier,
+        );
+        tryNavigate(() => {
+          setCallReminderSignedIn(!!sessionRef.current && !loadingRef.current);
+          void flushPendingCallReminder();
+        });
         return;
       }
 
