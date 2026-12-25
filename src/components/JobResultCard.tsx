@@ -13,6 +13,7 @@ import { friendlyError } from '@/lib/friendlyError';
 import {
   JobOutcome,
   outcomeLabel,
+  clearJobOutcome,
   readJobOutcome,
   writeJobOutcome,
 } from '@/lib/jobOutcomes';
@@ -45,18 +46,29 @@ export function JobResultCard({
 
   useEffect(() => {
     let alive = true;
-    if (initialOutcome === 'won' || initialOutcome === 'lost') {
-      setOutcome(initialOutcome);
-      setEarn(initialRevenueCents != null ? (initialRevenueCents / 100).toFixed(2) : '');
-      setSaved(true);
-      setEditing(false);
-      pop.setValue(1);
-    }
     readJobOutcome(purchaseId).then((row) => {
-      if (!alive || !row) return;
-      if (row.ratingThumb) setThumb(row.ratingThumb);
-      if (row.reasonCode) setReasonCode(row.reasonCode);
-      if (initialOutcome === 'won' || initialOutcome === 'lost') return;
+      if (!alive) return;
+      if (row?.cleared) {
+        setOutcome(null);
+        setEarn('');
+        setThumb(null);
+        setReasonCode(null);
+        setSaved(false);
+        setEditing(true);
+        pop.setValue(0);
+        return;
+      }
+      if (row?.ratingThumb) setThumb(row.ratingThumb);
+      if (row?.reasonCode) setReasonCode(row.reasonCode);
+      if (initialOutcome === 'won' || initialOutcome === 'lost') {
+        setOutcome(initialOutcome);
+        setEarn(initialRevenueCents != null ? (initialRevenueCents / 100).toFixed(2) : '');
+        setSaved(true);
+        setEditing(false);
+        pop.setValue(1);
+        return;
+      }
+      if (!row || (row.outcome !== 'won' && row.outcome !== 'lost')) return;
       setOutcome(row.outcome);
       setEarn(row.revenueCents != null ? (row.revenueCents / 100).toFixed(2) : '');
       setSaved(true);
@@ -68,14 +80,33 @@ export function JobResultCard({
 
   const reasons = thumb === 'up' ? THUMBS_UP_REASONS : thumb === 'down' ? THUMBS_DOWN_REASONS : [];
   const revenueCents = outcome === 'won' ? parseEarn(earn) : null;
-  const canSubmit = !!outcome && (!thumb || !!reasonCode);
+  const clearing = saved && !outcome && !thumb && !reasonCode;
+  const canSubmit = clearing || (!!outcome && (!thumb || !!reasonCode));
 
   async function submit() {
-    if (!outcome || !canSubmit) return;
+    if (!canSubmit) return;
     setSubmitting(true);
     setError(null);
-    const rating = thumb && reasonCode ? { thumb, reasonCode } : undefined;
     try {
+      if (clearing) {
+        try {
+          await buyerApi.clearOutcome(purchaseId);
+        } catch (e) {
+          // DELETE is not on staging yet. Keep the local clear so the card and My Leads badge reset.
+          if (!(e instanceof ApiError && (e.status === 404 || e.status === 405 || e.status === 500))) throw e;
+        }
+        await clearJobOutcome(purchaseId);
+        setOutcome(null);
+        setEarn('');
+        setThumb(null);
+        setReasonCode(null);
+        setSaved(false);
+        setEditing(true);
+        setJustSaved(false);
+        return;
+      }
+      if (!outcome) return;
+      const rating = thumb && reasonCode ? { thumb, reasonCode } : undefined;
       try {
         const savedResult = await buyerApi.markOutcome(purchaseId, {
           outcome,
@@ -152,13 +183,28 @@ export function JobResultCard({
           label="Closed the job"
           active={outcome === 'won'}
           tone="good"
-          onPress={() => setOutcome('won')}
+          onPress={() => {
+            if (outcome === 'won') {
+              setOutcome(null);
+              setEarn('');
+              return;
+            }
+            setOutcome('won');
+          }}
         />
         <Choice
           label="Didn't close"
           active={outcome === 'lost'}
           tone="muted"
-          onPress={() => { setOutcome('lost'); setEarn(''); }}
+          onPress={() => {
+            if (outcome === 'lost') {
+              setOutcome(null);
+              setEarn('');
+              return;
+            }
+            setOutcome('lost');
+            setEarn('');
+          }}
         />
       </View>
 
@@ -179,8 +225,34 @@ export function JobResultCard({
 
       <Text style={[styles.fieldLabel, { color: Colors.foreground, marginTop: 4 }]}>Rate the lead provider</Text>
       <View style={styles.choiceRow}>
-        <Choice label="Good Lead" active={thumb === 'up'} tone="good" onPress={() => { setThumb('up'); setReasonCode(null); }} />
-        <Choice label="Issue" active={thumb === 'down'} tone="bad" onPress={() => { setThumb('down'); setReasonCode(null); }} />
+        <Choice
+          label="Good Lead"
+          active={thumb === 'up'}
+          tone="good"
+          onPress={() => {
+            if (thumb === 'up') {
+              setThumb(null);
+              setReasonCode(null);
+              return;
+            }
+            setThumb('up');
+            setReasonCode(null);
+          }}
+        />
+        <Choice
+          label="Issue"
+          active={thumb === 'down'}
+          tone="bad"
+          onPress={() => {
+            if (thumb === 'down') {
+              setThumb(null);
+              setReasonCode(null);
+              return;
+            }
+            setThumb('down');
+            setReasonCode(null);
+          }}
+        />
       </View>
 
       {thumb && (
@@ -189,7 +261,7 @@ export function JobResultCard({
           {reasons.map((r) => (
             <TouchableOpacity
               key={r.code}
-              onPress={() => setReasonCode(r.code)}
+              onPress={() => setReasonCode(reasonCode === r.code ? null : r.code)}
               style={[styles.reason, { borderColor: reasonCode === r.code ? Colors.accent : Colors.border, backgroundColor: Colors.panel2 }]}
               activeOpacity={0.8}
             >
@@ -198,6 +270,10 @@ export function JobResultCard({
           ))}
         </View>
       )}
+
+      {saved && !outcome && (thumb || reasonCode) ? (
+        <Text style={[styles.privateNote, { color: Colors.muted }]}>Clear the rating too to remove this saved result.</Text>
+      ) : null}
 
       {error ? <Text style={{ color: Colors.danger, fontSize: FontSize.xs }}>{error}</Text> : null}
 

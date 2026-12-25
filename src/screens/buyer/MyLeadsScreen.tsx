@@ -119,8 +119,10 @@ export function MyLeadsScreen({
       const local = await readJobOutcomes(merged.map((l) => l.purchase_id));
       const next: Record<string, JobOutcome> = {};
       for (const lead of merged) {
+        const localRow = local[lead.purchase_id];
+        if (localRow?.cleared) continue;
         const server = lead.job_outcome === 'won' || lead.job_outcome === 'lost' ? lead.job_outcome : null;
-        const saved = local[lead.purchase_id]?.outcome ?? null;
+        const saved = localRow?.outcome === 'won' || localRow?.outcome === 'lost' ? localRow.outcome : null;
         const value = server ?? saved;
         if (value) next[lead.purchase_id] = value;
       }

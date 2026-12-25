@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import Svg, { Circle, Defs, LinearGradient, Stop, Rect } from 'react-native-svg';
 import { buyerApi, type BuyerStats, type BuyerStatsRange } from '@/api/buyer';
 import { Colors, FontSize, Radius, Shadow, Spacing } from '@/theme';
@@ -21,7 +22,7 @@ export function BuyerResultsDashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const loadStats = useCallback(() => {
     let alive = true;
     setLoading(true);
     setError(null);
@@ -43,6 +44,9 @@ export function BuyerResultsDashboard() {
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [range]);
+
+  useEffect(() => loadStats(), [loadStats]);
+  useFocusEffect(useCallback(() => loadStats(), [loadStats]));
 
   if (hidden) return null;
 

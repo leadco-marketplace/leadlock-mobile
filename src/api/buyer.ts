@@ -118,6 +118,19 @@ export const buyerApi = {
       body: JSON.stringify({ is_available }),
     }),
 
+  /**
+   * Clear a saved job result. Proposed contract until the web route exists:
+   * DELETE /api/purchases/:id/outcome → { purchaseId, job_outcome: null, job_revenue_cents: null, job_marked_at: null, cleared: true }
+   */
+  clearOutcome: (purchaseId: string) =>
+    request<{
+      purchaseId: string;
+      job_outcome: null;
+      job_revenue_cents: null;
+      job_marked_at: null;
+      cleared: true;
+    }>(`/api/purchases/${encodeURIComponent(purchaseId)}/outcome`, { method: 'DELETE' }),
+
   /** Private job result. revenueCents is sent only with outcome 'won'. */
   markOutcome: (
     purchaseId: string,

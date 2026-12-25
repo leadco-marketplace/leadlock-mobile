@@ -3,10 +3,11 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 export type JobOutcome = 'won' | 'lost';
 
 export type StoredJobOutcome = {
-  outcome: JobOutcome;
+  outcome: JobOutcome | null;
   revenueCents: number | null;
   ratingThumb?: 'up' | 'down' | null;
   reasonCode?: string | null;
+  cleared?: boolean;
 };
 
 const PREFIX = 'job-outcome:';
@@ -22,6 +23,7 @@ export async function readJobOutcome(purchaseId: string): Promise<StoredJobOutco
     const raw = await AsyncStorage.getItem(PREFIX + purchaseId);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as StoredJobOutcome;
+    if (parsed?.cleared) return { outcome: null, revenueCents: null, cleared: true };
     if (parsed?.outcome !== 'won' && parsed?.outcome !== 'lost') return null;
     return parsed;
   } catch {
@@ -31,6 +33,14 @@ export async function readJobOutcome(purchaseId: string): Promise<StoredJobOutco
 
 export async function writeJobOutcome(purchaseId: string, value: StoredJobOutcome): Promise<void> {
   await AsyncStorage.setItem(PREFIX + purchaseId, JSON.stringify(value));
+}
+
+export async function clearJobOutcome(purchaseId: string): Promise<void> {
+  await AsyncStorage.setItem(PREFIX + purchaseId, JSON.stringify({
+    outcome: null,
+    revenueCents: null,
+    cleared: true,
+  }));
 }
 
 export async function readJobOutcomes(purchaseIds: string[]): Promise<Record<string, StoredJobOutcome>> {
