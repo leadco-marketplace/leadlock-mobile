@@ -10,6 +10,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { providerApi } from '@/lib/api';
 import { sellerApi } from '@/api/seller';
 import { Colors, FontSize, Spacing, Radius } from '@/theme';
+import { TourTarget } from '@/components/TourTarget';
 
 function money(cents: number) {
   return `$${(cents / 100).toFixed(2)}`;
@@ -64,6 +65,7 @@ export function SellHomeScreen() {
       refreshing={refreshing}
     >
       {loading ? <SkeletonList count={3} /> : (
+        <TourTarget id="sell-hub">
         <>
           <TouchableOpacity
             onPress={() => navigation.navigate('MySubmissions')}
@@ -105,6 +107,7 @@ export function SellHomeScreen() {
             onPress={() => navigation.navigate('Announcements')}
           />
         </>
+        </TourTarget>
       )}
     </ScreenShell>
   );

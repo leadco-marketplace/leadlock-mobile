@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Colors, FontSize, Radius, Spacing, Shadow } from '@/theme';
 import { useTheme } from '@/contexts/ThemeContext';
+import { TourTarget } from '@/components/TourTarget';
 
 export type BuySegment = 'matches' | 'all' | 'mine';
 
@@ -23,6 +24,7 @@ export function BuyNavPills({
   ];
 
   return (
+    <TourTarget id="buy-pills">
     <View style={[styles.segment, { backgroundColor: Colors.panel, borderColor: Colors.borderOrange, shadowColor: Colors.glowColor }]}>
       {options.map((option) => {
         const active = segment === option.key;
@@ -45,6 +47,7 @@ export function BuyNavPills({
         );
       })}
     </View>
+    </TourTarget>
   );
 }
 

@@ -13,6 +13,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { walletApi, type BonusOffer, type CashAppStatus, type SavedCard, type WalletHistoryItem } from '@/api/wallet';
 import { buyerPayMethods, paymentMethodsFrom } from '@/lib/payMethods';
 import { FreeLeadCard } from '@/components/FreeLeadCard';
+import { TourTarget } from '@/components/TourTarget';
 import { ensureStripe, walletPaySheetOptions, cardDepositMethod, waitForPaymentIntent, cashAppFailureMessage, paymentSheetCustomer } from '@/lib/stripePay';
 import { Colors, FontSize, Spacing, Radius } from '@/theme';
 import { nabbitAlert } from '@/components/NabbitModal';
@@ -291,6 +292,7 @@ export function WalletScreen() {
           )}
 
           {canBuy && (
+            <TourTarget id="wallet-deposit">
             <View style={[styles.card, { backgroundColor: Colors.panel, borderColor: Colors.border2 }]}>
               <Text style={[styles.h, { color: Colors.foreground }]}>Deposit</Text>
               <View style={{ flexDirection: 'row', gap: Spacing.sm }}>
@@ -355,6 +357,7 @@ export function WalletScreen() {
                 />
               </View>
             </View>
+            </TourTarget>
           )}
 
           {canBuy && (

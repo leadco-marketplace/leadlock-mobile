@@ -8,6 +8,7 @@ import { providerApi, reachApi, type ProviderLead } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Colors, FontSize, Spacing, Radius } from '@/theme';
+import { TourTarget } from '@/components/TourTarget';
 
 type InboxRow = {
   lead: ProviderLead;
@@ -75,6 +76,7 @@ export function InboxScreen() {
       onRefresh={() => { setRefreshing(true); load(); }}
       refreshing={refreshing}
     >
+      <TourTarget id="inbox-body">
       {!canSell ? (
         <EmptyState
           emoji="💬"
@@ -114,6 +116,7 @@ export function InboxScreen() {
           </View>
         </TouchableOpacity>
       ))}
+      </TourTarget>
     </ScreenShell>
   );
 }

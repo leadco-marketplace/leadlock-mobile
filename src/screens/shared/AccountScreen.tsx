@@ -5,6 +5,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import { profileApi, phoneVerifyApi, walletApi, accountApi } from '@/lib/api';
 import { openTour } from '@/lib/tour';
+import { TourTarget } from '@/components/TourTarget';
 import { canShowRateRow, requestNativeReview } from '@/lib/rateApp';
 import { ScreenShell } from '@/components/ScreenShell';
 import { Button } from '@/components/Button';
@@ -585,6 +586,7 @@ export function AccountScreen() {
             <Text style={{ color: Colors.muted, fontSize: FontSize.lg }}>›</Text>
           </TouchableOpacity>
 
+          <TourTarget id="account-replay">
           <TouchableOpacity
             onPress={openTour}
             style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: Spacing.sm + 2, borderTopWidth: 1, borderTopColor: Colors.border }}
@@ -596,6 +598,7 @@ export function AccountScreen() {
             </View>
             <Text style={{ color: Colors.muted, fontSize: FontSize.lg }}>›</Text>
           </TouchableOpacity>
+          </TourTarget>
 
           {canShowRateRow() ? (
           <TouchableOpacity
@@ -613,6 +616,7 @@ export function AccountScreen() {
         </View>
       )}
 
+      <TourTarget id="account-alerts">
       <TouchableOpacity
         style={[styles.linkCard, { backgroundColor: Colors.panel, borderColor: Colors.borderOrange, shadowColor: Colors.glowColor }]}
         onPress={() => navigation.navigate('AlertSettings')}
@@ -633,6 +637,7 @@ export function AccountScreen() {
         </View>
         <Text style={[styles.linkArrow, { color: Colors.muted }]}>›</Text>
       </TouchableOpacity>
+      </TourTarget>
 
       {/* ── Add the other side (single-role accounts only) ──────── */}
       {!isGuest && profile && (profile.can_buy ? !profile.can_sell : profile.can_sell) && (() => {

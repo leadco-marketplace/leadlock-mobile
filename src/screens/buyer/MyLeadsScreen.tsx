@@ -13,6 +13,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { BuyNavPills, type BuySegment } from '@/components/BuyNavPills';
 import { BuyerResultsDashboard } from '@/components/BuyerResultsDashboard';
+import { TourTarget } from '@/components/TourTarget';
 import { FreeLeadCard } from '@/components/FreeLeadCard';
 import { outcomeLabel, readJobOutcomes, type JobOutcome } from '@/lib/jobOutcomes';
 function formatPrice(cents: number) { return `$${(cents / 100).toFixed(2)}`; }
@@ -239,6 +240,7 @@ export function MyLeadsScreen({
           <View>
             {segment && onSegment ? <BuyNavPills segment={segment} onSegment={onSegment} /> : null}
             <FreeLeadCard />
+            <TourTarget id="myleads-results">
             <BuyerResultsDashboard />
             <TouchableOpacity
               onPress={() => navigation.navigate('CallStats')}
@@ -267,6 +269,7 @@ export function MyLeadsScreen({
               </View>
               <Text style={{ color: Colors.orange, fontWeight: '800' }}>›</Text>
             </TouchableOpacity>
+            </TourTarget>
             {error ? (
               <View style={styles.errorBanner}>
                 <Text style={styles.errorText}>{error}</Text>
