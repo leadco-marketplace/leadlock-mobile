@@ -25,6 +25,7 @@ import { ProviderAreasScreen } from '@/screens/seller/ProviderAreasScreen';
 import { ApiWidgetScreen } from '@/screens/seller/ApiWidgetScreen';
 import { SavedCardsScreen } from '@/screens/wallet/SavedCardsScreen';
 import { CallingPhonesScreen } from '@/screens/shared/CallingPhonesScreen';
+import { PhoneVerifyScreen } from '@/screens/shared/PhoneVerifyScreen';
 import { GuestLockedScreen } from '@/screens/shared/GuestLockedScreen';
 import { useAuth } from '@/contexts/AuthContext';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -106,6 +107,7 @@ export function MainNavigator() {
       <Stack.Screen name="ApiWidget" component={ApiWidgetScreen} />
       <Stack.Screen name="SavedCards" component={SavedCardsScreen} />
       <Stack.Screen name="CallingPhones" component={CallingPhonesScreen} />
+      <Stack.Screen name="PhoneVerify" component={PhoneVerifyScreen} />
     </Stack.Navigator>
   );
 }

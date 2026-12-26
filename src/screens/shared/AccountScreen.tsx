@@ -21,6 +21,7 @@ import { walletApi as walletSummaryApi } from '@/api/wallet';
 import { formatMoney } from '@/lib/money';
 import { LinearGradient } from 'expo-linear-gradient';
 import { errorCodeOf, reportClientEvent, reportPaymentSheetError } from '@/lib/clientEvents';
+import { routeIfPhoneUnverified } from '@/lib/openPhoneVerification';
 
 const WEB_APP = (Constants.expoConfig?.extra?.apiBaseUrl as string) ?? 'https://www.nabbitmarketplace.com';
 
@@ -257,6 +258,7 @@ export function AccountScreen() {
       nabbitAlert('Deposit received', "We're adding the funds to your balance now.");
     } catch (e: any) {
       reportClientEvent({ errorCode: errorCodeOf(e, 'top_up_failed'), step: 'top_up', screen: 'Account', amountCents });
+      if (routeIfPhoneUnverified(e)) return;
       nabbitAlert('Error', e.message ?? 'Network error. Please try again.');
     } finally {
       setBuyingCredits(null);

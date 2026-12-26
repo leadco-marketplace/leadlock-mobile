@@ -28,6 +28,7 @@ import { ALREADY_OWNED_MESSAGE, purchaseIdFrom, readAlreadyOwned } from '@/lib/a
 import { hideOwnedLeads, ownedLeadIds, ownedLeadsLoaded, purchaseIdForOwnedLead, refreshOwnedLeads, rememberOwnedLead } from '@/lib/ownedLeads';
 import { buyerStatsEvents } from '@/lib/buyerStatsEvents';
 import { ApiError } from '@/api/client';
+import { routeIfPhoneUnverified } from '@/lib/openPhoneVerification';
 
 // LayoutAnimation is enabled by default on iOS; Android needs the experimental
 // flag (guarded — it's a no-op on the new architecture where it's always on).
@@ -79,11 +80,13 @@ export function LiveFeedScreen({
   const [refreshing,    setRefreshing]   = useState(false);
   const [unlocking,     setUnlocking]    = useState<string | null>(null);
   const [confirmingPurchase, setConfirmingPurchase] = useState(false);
+  const [paying, setPaying] = useState(false);
   const [payRetryNote, setPayRetryNote] = useState<string | null>(null);
   const [leadPayMethods, setLeadPayMethods] = useState(() => buyerPayMethods(undefined));
   const [cashAppOk, setCashAppOk] = useState(true);
   const pendingCashApp = useRef<{ lead: Lead; purchaseId: string; clientSecret: string } | null>(null);
   const finishingCashApp = useRef(false);
+  const purchaseLock = useRef(false);
   const [error,         setError]        = useState<string | null>(null);
   const [buyerLocation, setBuyerLocation] = useState<BuyerLocation>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
@@ -268,6 +271,11 @@ export function LiveFeedScreen({
       // (cold-start: emit fires before LiveFeedScreen subscribes).
       const pending = notificationEvents.consume();
       if (pending) applyHighlightRef.current(pending);
+      return () => {
+        // Drop leftover Apple Pay / card error text so it cannot float over
+        // the feed after the sheet closes or the buyer leaves this screen.
+        setPayRetryNote(null);
+      };
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [buyerLocation])
   );
@@ -416,13 +424,13 @@ export function LiveFeedScreen({
             ? () => exitGuestToSignup()
             : () => handleUnlock(item)
       }
-      unlocking={unlocking === item.id}
+      unlocking={unlocking === item.id || confirmingPurchase || paying}
       highlighted={highlightedId === item.id}
       justSold={justSoldIds.has(item.id)}
     />
   // handleUnlock and highlightedId change rarely; unlocking changes per-unlock action
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  ), [isGuest, profile?.role, unlocking, highlightedId, justSoldIds]);
+  ), [isGuest, profile?.role, unlocking, confirmingPurchase, paying, highlightedId, justSoldIds]);
 
   function removeLeadFromFeeds(leadId: string) {
     selfPurchasedRef.current.add(leadId);
@@ -480,11 +488,13 @@ export function LiveFeedScreen({
 
   // ── Unlock handler ─────────────────────────────────────────────────────────
   function handleUnlock(lead: Lead) {
+    if (purchaseLock.current || unlocking || confirmingPurchase || paying) return;
     const ownedPurchaseId = purchaseIdForOwnedLead(lead.id);
     if (ownedPurchaseId || ownedIds.has(lead.id)) {
       void openOwnedLead(lead, ownedPurchaseId ?? null, true);
       return;
     }
+    setPayRetryNote(null);
     setModalLead(lead);  // open the payment modal
   }
 
@@ -499,6 +509,8 @@ export function LiveFeedScreen({
   }
 
   async function proceedUnlock(lead: Lead) {
+    if (purchaseLock.current) return;
+    purchaseLock.current = true;
     setUnlocking(lead.id);
     try {
       const result = await leadsApi.unlock(lead.id);
@@ -516,6 +528,7 @@ export function LiveFeedScreen({
       navigation.dispatch(StackActions.push('LeadDetail', { leadId: lead.id, purchaseId, justPurchased: true }));
     } catch (e: any) {
       if (await handleAlreadyOwnedResponse(lead, e instanceof ApiError ? e.body : e)) return;
+      if (routeIfPhoneUnverified(e)) return;
       if (e.message === 'insufficient_credits') {
         setModalLead(lead);
       } else if (e.code === 'already_sold' || e.message === 'already_sold') {
@@ -527,9 +540,9 @@ export function LiveFeedScreen({
         await openOwnedLead(lead, purchaseId, true);
       } else {
         nabbitAlert('Could not unlock', e.message ?? 'Something went wrong. Please try again.');
-        setError(e.message);
       }
     } finally {
+      purchaseLock.current = false;
       setUnlocking(null);
     }
   }
@@ -598,6 +611,10 @@ export function LiveFeedScreen({
   }, []);
 
   async function tryCardPurchase(lead: Lead, kind: 'wallet' | 'card' | 'cashapp' = 'card') {
+    if (purchaseLock.current) return;
+    purchaseLock.current = true;
+    setPaying(true);
+    setPayRetryNote(null);
     try {
       const intent = await paymentsApi.createCardIntent(lead.id, kind === 'cashapp' ? 'cashapp' : undefined);
       if (await handleAlreadyOwnedResponse(lead, intent)) return;
@@ -702,6 +719,11 @@ export function LiveFeedScreen({
       navigation.dispatch(StackActions.push('LeadDetail', { leadId: lead.id, purchaseId: intent.purchaseId, justPurchased: true }));
     } catch (ce: any) {
       if (await handleAlreadyOwnedResponse(lead, ce instanceof ApiError ? ce.body : ce)) return;
+      if (routeIfPhoneUnverified(ce)) {
+        setPayRetryNote(null);
+        setModalLead(null);
+        return;
+      }
       if (ce.code === 'already_purchased' || ce.message === 'already_purchased') {
         const purchaseId = await resolveOwnedPurchaseId(lead.id, purchaseIdFrom(ce?.body));
         await openOwnedLead(lead, purchaseId, true);
@@ -731,6 +753,8 @@ export function LiveFeedScreen({
         setModalLead(lead);
       }
     } finally {
+      purchaseLock.current = false;
+      setPaying(false);
       if (!pendingCashApp.current) setConfirmingPurchase(false);
     }
   }
@@ -841,11 +865,6 @@ export function LiveFeedScreen({
           <Text style={{ color: Colors.foreground, fontWeight: '700' }}>Confirming your purchase…</Text>
         </View>
       ) : null}
-      {payRetryNote && !confirmingPurchase && !modalLead ? (
-        <View style={styles.errorBanner}>
-          <Text style={{ color: Colors.foreground, fontWeight: '700' }}>{payRetryNote}</Text>
-        </View>
-      ) : null}
 
       <FlatList
         ref={flatListRef}
@@ -910,6 +929,7 @@ export function LiveFeedScreen({
       retryNote={payRetryNote}
       onCancel={() => { setModalLead(null); setPayRetryNote(null); }}
       onConfirm={() => {
+        if (purchaseLock.current || confirmingPurchase || paying) return;
         const lead = modalLead!;
         setModalLead(null);
         const ownedPurchaseId = purchaseIdForOwnedLead(lead.id);
@@ -920,6 +940,7 @@ export function LiveFeedScreen({
         proceedUnlock(lead);
       }}
       onPayCard={(kind) => {
+        if (purchaseLock.current || confirmingPurchase || paying) return;
         const lead = modalLead!;
         setModalLead(null);
         const ownedPurchaseId = purchaseIdForOwnedLead(lead.id);

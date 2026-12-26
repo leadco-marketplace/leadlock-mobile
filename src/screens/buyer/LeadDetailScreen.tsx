@@ -16,6 +16,8 @@ import { supabase } from '@/lib/supabase';
 import { Linking } from 'react-native';
 import { nabbitAlert } from '@/components/NabbitModal';
 import { reportClientEvent } from '@/lib/clientEvents';
+import { isPhoneUnverifiedError } from '@/lib/phoneUnverified';
+import { openPhoneVerification } from '@/lib/openPhoneVerification';
 import { JobResultCard } from '@/components/JobResultCard';
 import { isFreeLeadPurchase } from '@/lib/freeLead';
 import { ReportProblemLink } from '@/components/ReportProblemSheet';
@@ -89,12 +91,10 @@ async function authHeaders(): Promise<Record<string, string>> {
 function CallPanel({ purchaseId, hasAlt }: { purchaseId: string; hasAlt?: boolean }) {
   useTheme(); // re-render on theme change so inline Colors.* picks up new values
   const { profile } = useAuth();
-  const navigation = useNavigation<any>();
   const [pinData, setPinData] = useState<PinData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error,   setError]   = useState<string | null>(null);
   const [expiredMessage, setExpiredMessage] = useState<string | null>(null);
-  const [phoneIssue, setPhoneIssue] = useState<string | null>(null);
   const [which,   setWhich]   = useState<'primary' | 'alt'>('primary');
   const [sheetOpen, setSheetOpen] = useState(false);
   const [copied,    setCopied]    = useState(false);
@@ -106,7 +106,6 @@ function CallPanel({ purchaseId, hasAlt }: { purchaseId: string; hasAlt?: boolea
     setLoading(true);
     setError(null);
     setExpiredMessage(null);
-    setPhoneIssue(null);
     try {
       const headers = await authHeaders();
       const res  = await fetch(`${BASE}/api/call/prepare`, {
@@ -124,7 +123,8 @@ function CallPanel({ purchaseId, hasAlt }: { purchaseId: string; hasAlt?: boolea
           return;
         }
         if (code === 'phone_unverified' || code === 'phone_not_verified' || code === 'no_buyer_phone') {
-          setPhoneIssue(serverText || 'Add and verify the phone number on your account before calling.');
+          openPhoneVerification();
+          setError(serverText || 'Verify your phone number to continue.');
           return;
         }
         const err = new Error(serverText || code || 'Failed to load call number') as Error & { code?: string };
@@ -141,6 +141,11 @@ function CallPanel({ purchaseId, hasAlt }: { purchaseId: string; hasAlt?: boolea
       setPinData(data);
     } catch (e: any) {
       reportClientEvent({ errorCode: e?.code || e?.message || 'call_prepare_failed', step: 'call_prepare', screen: 'LeadDetail' });
+      if (isPhoneUnverifiedError(e)) {
+        openPhoneVerification();
+        setError('Verify your phone number to continue.');
+        return;
+      }
       setError(e.message ?? 'Could not load call number');
     } finally {
       setLoading(false);
@@ -198,7 +203,6 @@ function CallPanel({ purchaseId, hasAlt }: { purchaseId: string; hasAlt?: boolea
   const pinFree = isPinFree(pinData);
   const callCode = hybridCode(pinData);
   const buyerPhone = profile?.phone?.trim() || '';
-  const phoneUnverified = profile?.phone_verified === false || profile?.phoneVerified === false;
 
   if (callCode) {
     return (
@@ -257,22 +261,6 @@ function CallPanel({ purchaseId, hasAlt }: { purchaseId: string; hasAlt?: boolea
         <View style={callStyles.codePill} accessibilityLabel={`Call code ${callCode}`}>
           <Text style={callStyles.codeText}>{callCode}</Text>
         </View>
-      </View>
-    );
-  }
-
-  if (pinFree && (!buyerPhone || phoneUnverified || phoneIssue)) {
-    return (
-      <View style={[callStyles.box, { backgroundColor: Colors.panel2 }]}>
-        <Text style={[callStyles.sectionLabel, { color: Colors.warn ?? '#b45309' }]}>📞  Verify your phone</Text>
-        <Text style={[callStyles.hint, { color: Colors.muted }]}>
-          {phoneIssue || (!buyerPhone
-            ? 'Add and verify the phone number on your account so we can connect your call.'
-            : 'Verify the phone number on your account so we can connect your call.')}
-        </Text>
-        <TouchableOpacity onPress={() => navigation.navigate('MainTabs', { screen: 'Account' })} style={callStyles.retryBtn}>
-          <Text style={callStyles.retryText}>Add or verify phone</Text>
-        </TouchableOpacity>
       </View>
     );
   }

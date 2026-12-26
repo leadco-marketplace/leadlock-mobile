@@ -21,6 +21,7 @@ import { nabbitAlert } from '@/components/NabbitModal';
 import { formatMoney, formatSignedMoney } from '@/lib/money';
 import { friendlyMessage } from '@/lib/friendlyError';
 import { errorCodeOf, reportClientEvent, reportPaymentSheetError } from '@/lib/clientEvents';
+import { routeIfPhoneUnverified } from '@/lib/openPhoneVerification';
 
 function money(cents: number) {
   return formatMoney(cents);
@@ -78,7 +79,10 @@ export function WalletScreen() {
     }
   }, [canBuy, refreshProfile]);
 
-  useFocusEffect(useCallback(() => { load(); }, [load]));
+  useFocusEffect(useCallback(() => {
+    load();
+    return () => { setRetryNote(null); };
+  }, [load]));
 
   async function deposit(amountCents: number) {
     if (amountCents < 2000) { nabbitAlert('Minimum deposit', 'The minimum deposit is $20.'); return; }
@@ -159,6 +163,10 @@ export function WalletScreen() {
       nabbitAlert('Deposit received', 'Funds are being added to your wallet.');
     } catch (e: any) {
       reportClientEvent({ errorCode: errorCodeOf(e, 'top_up_failed'), step: 'top_up', screen: 'Wallet', amountCents });
+      if (routeIfPhoneUnverified(e)) {
+        setRetryNote(null);
+        return;
+      }
       setRetryNote('Deposit failed. Try again or choose another method.');
     } finally {
       setBusy(null);

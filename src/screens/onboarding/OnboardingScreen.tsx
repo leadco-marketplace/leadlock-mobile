@@ -16,6 +16,7 @@ import { ensureStripe, walletPaySheetOptions, cardDepositMethod } from '@/lib/st
 import { Colors, Spacing, Radius, FontSize } from '@/theme';
 import { nabbitAlert } from '@/components/NabbitModal';
 import { errorCodeOf, reportClientEvent, reportPaymentSheetError } from '@/lib/clientEvents';
+import { isPhoneUnverifiedError } from '@/lib/phoneUnverified';
 
 /**
  * Buyer onboarding — mirrors the web /onboarding flow step-for-step:
@@ -68,7 +69,9 @@ export function OnboardingScreen() {
   // Phone verification
   const [codeSent,        setCodeSent]        = useState(false);
   const [verifyInput,     setVerifyInput]     = useState('');
-  const [phoneVerified,   setPhoneVerified]   = useState(false);
+  const [phoneVerified,   setPhoneVerified]   = useState(
+    profile?.phone_verified === true || profile?.phoneVerified === true,
+  );
   const [codeSendLoading, setCodeSendLoading] = useState(false);
   const [verifyLoading,   setVerifyLoading]   = useState(false);
   const [phoneError,      setPhoneError]      = useState<string | null>(null);
@@ -89,6 +92,13 @@ export function OnboardingScreen() {
   const [buyingCents,  setBuyingCents]  = useState<number | null>(null);
   const [finishing,    setFinishing]    = useState(false);
   const [freeCoverCents, setFreeCoverCents] = useState(0);
+
+  useEffect(() => {
+    if (profile?.phone_verified === true || profile?.phoneVerified === true) {
+      setPhoneVerified(true);
+      if (profile.phone) setPhone(profile.phone);
+    }
+  }, [profile?.phone_verified, profile?.phoneVerified, profile?.phone]);
 
   useEffect(() => {
     categoriesApi.getAll().then(setCategories).catch(() => {});
@@ -206,6 +216,12 @@ export function OnboardingScreen() {
       setSaved(true);
       return true;
     } catch (e: any) {
+      if (isPhoneUnverifiedError(e)) {
+        setPhoneVerified(false);
+        setError('Please verify your phone number before continuing.');
+        setStep(0);
+        return false;
+      }
       setError(e.message ?? 'Something went wrong saving your profile.');
       return false;
     } finally {
@@ -218,6 +234,7 @@ export function OnboardingScreen() {
     if (step === 0) {
       if (!firstName.trim() || !lastName.trim()) return 'Please enter your first and last name.';
       if (!phone.trim())    return 'Please enter your phone number.';
+      // Phone verification is mandatory. There is no skip / verify-later path.
       if (!phoneVerified)   return 'Please verify your phone number before continuing.';
     }
     if (step === 1 && selectedCats.length === 0) return 'Please select at least one service category.';
@@ -279,6 +296,12 @@ export function OnboardingScreen() {
       }
     } catch (e: any) {
       reportClientEvent({ errorCode: errorCodeOf(e, 'top_up_failed'), step: 'top_up', screen: 'Onboarding', amountCents });
+      if (isPhoneUnverifiedError(e)) {
+        setPhoneVerified(false);
+        setStep(0);
+        setError('Please verify your phone number before continuing.');
+        return;
+      }
       setError(e.message ?? 'Could not start checkout. You can add funds later from Wallet.');
     } finally {
       setBuyingCents(null);

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal, View, Text, TouchableOpacity, StyleSheet, ScrollView,
 } from 'react-native';
@@ -41,11 +41,13 @@ export function UnlockModal({
 }: UnlockModalProps) {
   const [accepted, setAccepted] = useState(false);
   const [ackedStale, setAckedStale] = useState(false);
+  const submitting = useRef(false);
   const { mode } = useTheme(); // re-render on theme change
   // Vehicle tag: brand orange in dark mode, near-black in light modes.
   const vehicleColor = mode === 'dark' ? '#f97316' : '#111827';
 
   useEffect(() => {
+    if (visible) submitting.current = false;
     if (visible && retryNote) {
       setAccepted(true);
       setAckedStale(true);
@@ -67,8 +69,15 @@ export function UnlockModal({
 
   const walletCovers = isFree || walletCents >= total;
 
+  function beginSubmit(): boolean {
+    if (submitting.current) return false;
+    submitting.current = true;
+    return true;
+  }
+
   function handleConfirm() {
     if (!accepted || (requiresAck && !ackedStale)) return;
+    if (!beginSubmit()) return;
     setAccepted(false);
     setAckedStale(false);
     onConfirm();
@@ -76,6 +85,7 @@ export function UnlockModal({
 
   function handleCard() {
     if (!accepted || (requiresAck && !ackedStale) || !onPayCard) return;
+    if (!beginSubmit()) return;
     setAccepted(false);
     setAckedStale(false);
     onPayCard('card');
@@ -276,6 +286,7 @@ export function UnlockModal({
               walletLabel="buy"
               onWalletPay={() => {
                 if (!accepted || (requiresAck && !ackedStale)) return;
+                if (!beginSubmit()) return;
                 setAccepted(false);
                 setAckedStale(false);
                 onPayCard('wallet');
@@ -283,6 +294,7 @@ export function UnlockModal({
               showCashApp={showCashApp}
               onCashApp={() => {
                 if (!accepted || (requiresAck && !ackedStale) || !onPayCard) return;
+                if (!beginSubmit()) return;
                 setAccepted(false);
                 setAckedStale(false);
                 onPayCard('cashapp');
