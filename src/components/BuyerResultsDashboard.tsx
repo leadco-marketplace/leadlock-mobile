@@ -6,6 +6,7 @@ import { buyerApi, type BuyerStats, type BuyerStatsRange } from '@/api/buyer';
 import { Colors, FontSize, Radius, Shadow, Spacing } from '@/theme';
 import { useTheme } from '@/contexts/ThemeContext';
 import { formatMoney } from '@/lib/money';
+import { buyerStatsEvents } from '@/lib/buyerStatsEvents';
 
 const RANGES: { id: BuyerStatsRange; label: string }[] = [
   { id: '30d', label: '30d' },
@@ -47,6 +48,7 @@ export function BuyerResultsDashboard() {
 
   useEffect(() => loadStats(), [loadStats]);
   useFocusEffect(useCallback(() => loadStats(), [loadStats]));
+  useEffect(() => buyerStatsEvents.subscribe(() => { loadStats(); }), [loadStats]);
 
   if (hidden) return null;
 

@@ -22,6 +22,11 @@ export type CardIntent = {
   method?: string;
   paymentIntentId?: string;
   paymentMethods?: string[];
+  alreadyOwned?: boolean;
+  already_owned?: boolean;
+  message?: string;
+  isFreeLead?: boolean;
+  purchaseType?: 'paid' | 'first_lead_free' | 'winback_free' | 'free';
 };
 
 export type CardIntentStatus = {
@@ -48,5 +53,20 @@ export const leadPaymentsApi = {
   },
 
   unlockWithWallet: (leadId: string) =>
-    request<{ success: boolean; purchase_id: string }>(`/api/leads/${leadId}/unlock`, { method: 'POST' }),
+    request<{
+      success: boolean;
+      purchase_id?: string;
+      purchaseId?: string;
+      alreadyOwned?: boolean;
+      already_owned?: boolean;
+      message?: string;
+      isFreeLead?: boolean;
+      purchaseType?: 'paid' | 'first_lead_free' | 'winback_free' | 'free';
+    }>(`/api/leads/${leadId}/unlock`, { method: 'POST' }),
+
+  createMobileUnlockCheckout: (leadId: string) =>
+    request<CardIntent & { checkoutUrl?: string }>(`/api/leads/${leadId}/mobile-unlock-checkout`, {
+      method: 'POST',
+      body: '{}',
+    }),
 };

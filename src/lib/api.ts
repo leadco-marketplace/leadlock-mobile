@@ -91,20 +91,82 @@ export type PurchasedLead = Lead & {
   /** Buyer report on this purchase. Null when none, or the reports table is not present yet. */
   report_status?: string | null;
   report_reason?: string | null;
+  /** True for promo claims and any $0 purchase. Missing on older backends. */
+  isFreeLead?: boolean;
+  is_free_lead?: boolean;
+  purchaseType?: 'paid' | 'first_lead_free' | 'winback_free' | 'free';
+  purchase_type?: 'paid' | 'first_lead_free' | 'winback_free' | 'free';
 };
+
+export type FeedFallback = {
+  reason?: string;
+  scope?: string;
+  firstLeadFree?: boolean;
+  leads: Lead[];
+};
+
+export type LiveFeedPayload = {
+  leads: Lead[];
+  fallback: FeedFallback | null;
+};
+
+export type UnlockResult = {
+  success?: boolean;
+  purchase_id?: string;
+  purchaseId?: string;
+  alreadyOwned?: boolean;
+  already_owned?: boolean;
+  message?: string;
+  isFreeLead?: boolean;
+  purchaseType?: 'paid' | 'first_lead_free' | 'winback_free' | 'free';
+};
+
+function asLeadArray(value: unknown): Lead[] {
+  return Array.isArray(value) ? value as Lead[] : [];
+}
+
+function normalizeLiveFeed(raw: unknown): LiveFeedPayload {
+  if (Array.isArray(raw)) return { leads: raw as Lead[], fallback: null };
+  if (!raw || typeof raw !== 'object') return { leads: [], fallback: null };
+  const body = raw as { leads?: unknown; fallback?: unknown };
+  const fallbackRaw = body.fallback && typeof body.fallback === 'object'
+    ? body.fallback as { reason?: string; scope?: string; firstLeadFree?: boolean; leads?: unknown }
+    : null;
+  const fallbackLeads = fallbackRaw ? asLeadArray(fallbackRaw.leads) : [];
+  return {
+    leads: asLeadArray(body.leads),
+    fallback: fallbackRaw && fallbackLeads.length > 0
+      ? {
+          reason: fallbackRaw.reason,
+          scope: fallbackRaw.scope,
+          firstLeadFree: fallbackRaw.firstLeadFree,
+          leads: fallbackLeads,
+        }
+      : null,
+  };
+}
 
 export type BuyerLocation = { lat: number; lng: number } | null;
 
 export const leadsApi = {
-  getLive: (location?: BuyerLocation, opts?: { matched?: boolean; category?: string }) => {
+  getLive: async (location?: BuyerLocation, opts?: { matched?: boolean; category?: string }) => {
+    const feed = await leadsApi.getLiveFeed(location, opts);
+    return feed.leads;
+  },
+  getLiveFeed: async (
+    location?: BuyerLocation,
+    opts?: { matched?: boolean; category?: string; includeFallback?: boolean },
+  ): Promise<LiveFeedPayload> => {
     // matched=1 scopes to the buyer's own categories server-side (a locksmith
     // never loads insurance leads) so the feed stays light at scale.
     const p = new URLSearchParams();
     if (location) { p.set('buyer_lat', String(location.lat)); p.set('buyer_lng', String(location.lng)); }
     if (opts?.category) p.set('category', opts.category);
     else if (opts?.matched) p.set('matched', '1');
+    if (opts?.includeFallback) p.set('include_fallback', '1');
     const qs = p.toString();
-    return request<Lead[]>(`/api/leads${qs ? `?${qs}` : ''}`);
+    const raw = await request<Lead[] | LiveFeedPayload>(`/api/leads${qs ? `?${qs}` : ''}`);
+    return normalizeLiveFeed(raw);
   },
   // Append a cache-busting timestamp so iOS NSURLSession never serves a stale
   // cached response for this URL.  Without this, the pre-unlock My Leads list
@@ -117,7 +179,7 @@ export const leadsApi = {
   /** Full call log for a purchase — every bridge call + its AI analysis. */
   getCalls: (purchaseId: string) =>
     request<CallLogEntry[]>(`/api/my-leads/calls?purchase_id=${encodeURIComponent(purchaseId)}`),
-  unlock: (id: string)                 => request<{ success: boolean; purchase_id: string }>(`/api/leads/${id}/unlock`, { method: 'POST' }),
+  unlock: (id: string)                 => request<UnlockResult>(`/api/leads/${id}/unlock`, { method: 'POST' }),
 };
 
 // ── Report a lead ─────────────────────────────────────────────────────────────
@@ -181,10 +243,15 @@ export type CardIntent = {
 
 export const paymentsApi = {
   createCardIntent: (leadId: string, method?: 'card' | 'cashapp') =>
-    request<CardIntent>(`/api/leads/${leadId}/card-intent`, {
+    request<CardIntent & { alreadyOwned?: boolean; already_owned?: boolean; message?: string }>(`/api/leads/${leadId}/card-intent`, {
       method: 'POST',
       body: JSON.stringify(method ? { method } : {}),
     }),
+  createMobileUnlockCheckout: (leadId: string) =>
+    request<CardIntent & { alreadyOwned?: boolean; already_owned?: boolean; message?: string; checkoutUrl?: string }>(
+      `/api/leads/${leadId}/mobile-unlock-checkout`,
+      { method: 'POST', body: '{}' },
+    ),
 };
 
 // ── Lead Rating ───────────────────────────────────────────────────────────────

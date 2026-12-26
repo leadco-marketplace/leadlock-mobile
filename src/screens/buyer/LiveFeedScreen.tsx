@@ -5,7 +5,7 @@ import { useNavigation, useRoute, RouteProp, useFocusEffect } from '@react-navig
 import { notificationEvents } from '@/lib/notificationEvents';
 import { StackActions } from '@react-navigation/native';
 import { supabase } from '@/lib/supabase';
-import { leadsApi, paymentsApi, preferencesApi, Lead, Preference, BuyerLocation } from '@/lib/api';
+import { leadsApi, paymentsApi, preferencesApi, Lead, Preference, BuyerLocation, FeedFallback } from '@/lib/api';
 import { walletApi, type BonusOffer } from '@/api/wallet';
 import { buyerPayMethods, paymentMethodsFrom } from '@/lib/payMethods';
 import { leadPaymentsApi } from '@/api/payments';
@@ -24,6 +24,10 @@ import { useAuth }       from '@/contexts/AuthContext';
 import { nabbitAlert } from '@/components/NabbitModal';
 import { friendlyMessage } from '@/lib/friendlyError';
 import { errorCodeOf, reportClientEvent, reportPaymentSheetError } from '@/lib/clientEvents';
+import { ALREADY_OWNED_MESSAGE, purchaseIdFrom, readAlreadyOwned } from '@/lib/alreadyOwned';
+import { hideOwnedLeads, ownedLeadIds, ownedLeadsLoaded, purchaseIdForOwnedLead, refreshOwnedLeads, rememberOwnedLead } from '@/lib/ownedLeads';
+import { buyerStatsEvents } from '@/lib/buyerStatsEvents';
+import { ApiError } from '@/api/client';
 
 // LayoutAnimation is enabled by default on iOS; Android needs the experimental
 // flag (guarded — it's a no-op on the new architecture where it's always on).
@@ -68,6 +72,9 @@ export function LiveFeedScreen({
   useTheme(); // re-render stat cards on theme change
 
   const [leads,         setLeads]        = useState<Lead[]>([]);
+  const [fallbackLeads, setFallbackLeads] = useState<Lead[]>([]);
+  const [fallbackMeta,  setFallbackMeta] = useState<FeedFallback | null>(null);
+  const [ownedIds,      setOwnedIds]     = useState<Set<string>>(new Set());
   const [loading,       setLoading]      = useState(true);
   const [refreshing,    setRefreshing]   = useState(false);
   const [unlocking,     setUnlocking]    = useState<string | null>(null);
@@ -175,12 +182,26 @@ export function LiveFeedScreen({
       // independent of client-side pref-loading state. That kills the stale-
       // closure race where a focus/realtime load captured empty prefs and
       // intermittently pulled every category (real estate, etc.). Guests browse all.
-      const data = await leadsApi.getLive(loc ?? buyerLocation ?? undefined, { matched: !isGuest });
+      if (!isGuest && (!silent || !ownedLeadsLoaded())) {
+        const nextOwned = await refreshOwnedLeads();
+        setOwnedIds(nextOwned);
+      }
+      const owned = isGuest ? new Set<string>() : ownedLeadIds();
+      const feed = await leadsApi.getLiveFeed(loc ?? buyerLocation ?? undefined, {
+        matched: !isGuest,
+        includeFallback: !isGuest,
+      });
+      const data = hideOwnedLeads(feed.leads, owned);
+      const nextFallback = hideOwnedLeads(feed.fallback?.leads ?? [], owned);
       // Signature of what actually matters visually (id + status + price). If it
       // is identical to the last render, SKIP setLeads entirely — this lets us
       // poll fast (every ~2s, for near-instant sold removal) WITHOUT re-rendering
       // the whole FlatList every tick when nothing changed (the flicker source).
-      const sig = data.map(l => `${l.id}:${l.status}:${l.price_cents}`).join('|');
+      const sig = [
+        data.map(l => `${l.id}:${l.status}:${l.price_cents}`).join('|'),
+        nextFallback.map(l => `${l.id}:${l.status}:${l.price_cents}`).join('|'),
+        [...owned].sort().join(','),
+      ].join('::');
       if (sig === feedSigRef.current) { setError(null); return; }
       // Diff against the previous snapshot: any lead the viewer could see as
       // available/reserved that is now sold enters the "just sold" hold —
@@ -197,6 +218,8 @@ export function LiveFeedScreen({
       prevStatusesRef.current = new Map(data.map(l => [l.id, l.status]));
       feedSigRef.current = sig;
       setLeads(data);
+      setFallbackLeads(nextFallback);
+      setFallbackMeta(feed.fallback && nextFallback.length > 0 ? { ...feed.fallback, leads: nextFallback } : null);
       setError(null);
     } catch (e: any) {
       setError(e.message);
@@ -230,6 +253,9 @@ export function LiveFeedScreen({
   useFocusEffect(
     React.useCallback(() => {
       load(true, buyerLocation ?? undefined);
+      if (!isGuest) {
+        refreshOwnedLeads().then((ids) => setOwnedIds(ids)).catch(() => {});
+      }
       // Refresh the wallet balance too — a deposit may have settled while the
       // user was on another tab / in the Stripe checkout. Without this the
       // balance chip only updated after an unrelated action.
@@ -323,22 +349,31 @@ export function LiveFeedScreen({
   // ── "My Matches" filter: only show leads matching any saved alert pref ────
   const hasPreferences = preferences.length > 0;
 
-  const displayLeads = useMemo(() => {
-    if (!showMyMatches || !hasPreferences) return sortedLeads;
+  const primaryLeads = useMemo(() => {
+    const visible = hideOwnedLeads(sortedLeads, ownedIds);
+    if (!showMyMatches || !hasPreferences) return visible;
     // Use the server-computed is_match flag (same logic as the alert engine)
     // so anything that triggered an alert also appears under My Matches.
     // Fall back to the local category/state check only if the flag is absent
     // (older API responses).
-    return sortedLeads.filter(l =>
+    return visible.filter(l =>
       typeof l.is_match === 'boolean' ? l.is_match : matchesPreferences(l, preferences)
     );
-  }, [sortedLeads, showMyMatches, preferences, hasPreferences]);
+  }, [sortedLeads, showMyMatches, preferences, hasPreferences, ownedIds]);
+
+  const visibleFallbackLeads = useMemo(
+    () => hideOwnedLeads(fallbackLeads, ownedIds),
+    [fallbackLeads, ownedIds],
+  );
+
+  const showingFallback = primaryLeads.length === 0 && visibleFallbackLeads.length > 0;
+  const displayLeads = showingFallback ? visibleFallbackLeads : primaryLeads;
 
   // Count how many leads match regardless of toggle state (for the badge)
   const matchCount = useMemo(
-    () => sortedLeads.filter(l =>
+    () => hideOwnedLeads(sortedLeads, ownedIds).filter(l =>
       typeof l.is_match === 'boolean' ? l.is_match : matchesPreferences(l, preferences)).length,
-    [sortedLeads, preferences],
+    [sortedLeads, preferences, ownedIds],
   );
 
   // ── Scroll to highlighted lead once (does NOT reset the highlight) ────────
@@ -389,8 +424,67 @@ export function LiveFeedScreen({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   ), [isGuest, profile?.role, unlocking, highlightedId, justSoldIds]);
 
+  function removeLeadFromFeeds(leadId: string) {
+    selfPurchasedRef.current.add(leadId);
+    feedSigRef.current = '';
+    setLeads(prev => prev.filter(l => l.id !== leadId));
+    setFallbackLeads(prev => prev.filter(l => l.id !== leadId));
+    setOwnedIds(prev => {
+      const next = new Set(prev);
+      next.add(leadId);
+      return next;
+    });
+  }
+
+  async function resolveOwnedPurchaseId(leadId: string, hinted?: string | null): Promise<string | null> {
+    if (hinted) return hinted;
+    const cached = purchaseIdForOwnedLead(leadId);
+    if (cached) return cached;
+    try {
+      const rows = await leadsApi.getPurchased();
+      const found = rows.find((row) => row.id === leadId);
+      if (found?.purchase_id) {
+        rememberOwnedLead(leadId, found.purchase_id);
+        return found.purchase_id;
+      }
+    } catch { /* fall through */ }
+    return null;
+  }
+
+  async function openOwnedLead(lead: Lead, purchaseId: string | null, alreadyOwned: boolean) {
+    setModalLead(null);
+    setPayRetryNote(null);
+    if (purchaseId) rememberOwnedLead(lead.id, purchaseId);
+    removeLeadFromFeeds(lead.id);
+    buyerStatsEvents.emit();
+    await refreshProfile();
+    if (alreadyOwned) nabbitAlert(ALREADY_OWNED_MESSAGE);
+    const resolved = purchaseId ?? await resolveOwnedPurchaseId(lead.id);
+    if (resolved) {
+      navigation.dispatch(StackActions.push('LeadDetail', {
+        leadId: lead.id,
+        purchaseId: resolved,
+        justPurchased: !alreadyOwned,
+      }));
+      return;
+    }
+    nabbitAlert(alreadyOwned ? ALREADY_OWNED_MESSAGE : 'Lead unlocked', 'Open My Leads to view this purchase.');
+  }
+
+  async function handleAlreadyOwnedResponse(lead: Lead, source: unknown): Promise<boolean> {
+    const owned = readAlreadyOwned(source);
+    if (!owned) return false;
+    await openOwnedLead(lead, owned.purchaseId || null, true);
+    return true;
+  }
+
   // ── Unlock handler ─────────────────────────────────────────────────────────
   function handleUnlock(lead: Lead) {
+    const ownedPurchaseId = purchaseIdForOwnedLead(lead.id);
+    if (ownedPurchaseId || ownedIds.has(lead.id)) {
+      void openOwnedLead(lead, ownedPurchaseId ?? null, true);
+      return;
+    }
     setModalLead(lead);  // open the payment modal
   }
 
@@ -399,23 +493,38 @@ export function LiveFeedScreen({
     setLeads(prev => prev.map(l =>
       l.id === leadId ? { ...l, status: 'sold', sold_at: new Date().toISOString() } : l
     ));
+    setFallbackLeads(prev => prev.map(l =>
+      l.id === leadId ? { ...l, status: 'sold', sold_at: new Date().toISOString() } : l
+    ));
   }
 
   async function proceedUnlock(lead: Lead) {
     setUnlocking(lead.id);
     try {
-      const { purchase_id } = await leadsApi.unlock(lead.id);
-      selfPurchasedRef.current.add(lead.id);
+      const result = await leadsApi.unlock(lead.id);
+      if (await handleAlreadyOwnedResponse(lead, result)) return;
+      const purchaseId = purchaseIdFrom(result);
+      if (!purchaseId) {
+        nabbitAlert('Could not unlock', 'Something went wrong. Please try again.');
+        return;
+      }
+      rememberOwnedLead(lead.id, purchaseId);
+      removeLeadFromFeeds(lead.id);
+      buyerStatsEvents.emit();
       await refreshProfile();
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      navigation.dispatch(StackActions.push('LeadDetail', { leadId: lead.id, purchaseId: purchase_id, justPurchased: true }));
+      navigation.dispatch(StackActions.push('LeadDetail', { leadId: lead.id, purchaseId, justPurchased: true }));
     } catch (e: any) {
+      if (await handleAlreadyOwnedResponse(lead, e instanceof ApiError ? e.body : e)) return;
       if (e.message === 'insufficient_credits') {
         setModalLead(lead);
       } else if (e.code === 'already_sold' || e.message === 'already_sold') {
         markSold(lead.id);
         nabbitAlert('Lead just sold', 'This lead was just sold to another buyer. You were not charged.');
         load(true);
+      } else if (e.code === 'already_purchased' || e.message === 'already_purchased') {
+        const purchaseId = await resolveOwnedPurchaseId(lead.id, purchaseIdFrom(e?.body));
+        await openOwnedLead(lead, purchaseId, true);
       } else {
         nabbitAlert('Could not unlock', e.message ?? 'Something went wrong. Please try again.');
         setError(e.message);
@@ -434,6 +543,7 @@ export function LiveFeedScreen({
       for (let i = 0; i < 16; i++) {
         try {
           const st = await leadPaymentsApi.pollCardIntent(lead.id, purchaseId);
+          if (await handleAlreadyOwnedResponse(lead, st)) return;
           if (st.leadGone || st.status === 'refunded') {
             markSold(lead.id);
             nabbitAlert('Lead just sold', st.message ?? 'Another buyer purchased this lead a moment before you. Your payment was refunded.');
@@ -450,6 +560,9 @@ export function LiveFeedScreen({
         } catch { /* webhook may still be catching up */ }
         await new Promise((r) => setTimeout(r, 800));
       }
+      rememberOwnedLead(lead.id, purchaseId);
+      removeLeadFromFeeds(lead.id);
+      buyerStatsEvents.emit();
       await refreshProfile();
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       if (!paid) nabbitAlert('Payment received', 'We are unlocking your lead now.');
@@ -487,6 +600,11 @@ export function LiveFeedScreen({
   async function tryCardPurchase(lead: Lead, kind: 'wallet' | 'card' | 'cashapp' = 'card') {
     try {
       const intent = await paymentsApi.createCardIntent(lead.id, kind === 'cashapp' ? 'cashapp' : undefined);
+      if (await handleAlreadyOwnedResponse(lead, intent)) return;
+      if (!intent.clientSecret) {
+        nabbitAlert('Payment error', 'Could not start payment.');
+        return;
+      }
       const offered = paymentMethodsFrom(intent);
       if (offered) setLeadPayMethods(buyerPayMethods(offered));
       if (kind === 'cashapp' && intent.method !== 'cashapp') {
@@ -556,6 +674,7 @@ export function LiveFeedScreen({
       for (let i = 0; i < 8; i++) {
         try {
           const st = await leadPaymentsApi.pollCardIntent(lead.id, intent.purchaseId);
+          if (await handleAlreadyOwnedResponse(lead, st)) return;
           if (st.leadGone || st.status === 'refunded') {
             markSold(lead.id);
             nabbitAlert('Lead just sold', st.message ?? 'Another buyer purchased this lead a moment before you. Your card was refunded.');
@@ -572,6 +691,9 @@ export function LiveFeedScreen({
         } catch { /* webhook may still be catching up */ }
         await new Promise((r) => setTimeout(r, 700));
       }
+      rememberOwnedLead(lead.id, intent.purchaseId);
+      removeLeadFromFeeds(lead.id);
+      buyerStatsEvents.emit();
       await refreshProfile();
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       if (!paid) {
@@ -579,7 +701,11 @@ export function LiveFeedScreen({
       }
       navigation.dispatch(StackActions.push('LeadDetail', { leadId: lead.id, purchaseId: intent.purchaseId, justPurchased: true }));
     } catch (ce: any) {
-      if (ce.code === 'already_sold' || ce.message === 'already_sold' || ce.code === 'already_purchased' || ce.message === 'already_purchased') {
+      if (await handleAlreadyOwnedResponse(lead, ce instanceof ApiError ? ce.body : ce)) return;
+      if (ce.code === 'already_purchased' || ce.message === 'already_purchased') {
+        const purchaseId = await resolveOwnedPurchaseId(lead.id, purchaseIdFrom(ce?.body));
+        await openOwnedLead(lead, purchaseId, true);
+      } else if (ce.code === 'already_sold' || ce.message === 'already_sold') {
         markSold(lead.id);
         nabbitAlert('Lead just sold', 'This lead was just sold to another buyer. You were not charged.');
         load(true);
@@ -681,6 +807,16 @@ export function LiveFeedScreen({
 
       <FreeLeadCard />
 
+      {showingFallback ? (
+        <View style={styles.errorBanner}>
+          <Text style={{ color: Colors.foreground, fontWeight: '700' }}>
+            {showMyMatches && hasPreferences
+              ? 'No matches right now. Here are other leads you can unlock.'
+              : 'Here are other leads you can unlock.'}
+          </Text>
+        </View>
+      ) : null}
+
       {/* ── Guest banner ───────────────────────────────────────────── */}
       {isGuest && (
         <TouchableOpacity
@@ -747,7 +883,9 @@ export function LiveFeedScreen({
           <View style={styles.emptyWrap}>
             <Text style={styles.emptyIcon}>{showMyMatches && hasPreferences ? '🎯' : '📭'}</Text>
             <Text style={styles.emptyTitle}>
-              {showMyMatches && hasPreferences ? 'No matches yet' : 'No live leads right now'}
+              {showingFallback
+                ? 'No other leads right now'
+                : showMyMatches && hasPreferences ? 'No matches yet' : 'No live leads right now'}
             </Text>
             <Text style={styles.emptyDesc}>
               {showMyMatches && hasPreferences
@@ -774,11 +912,21 @@ export function LiveFeedScreen({
       onConfirm={() => {
         const lead = modalLead!;
         setModalLead(null);
+        const ownedPurchaseId = purchaseIdForOwnedLead(lead.id);
+        if (ownedPurchaseId || ownedIds.has(lead.id)) {
+          void openOwnedLead(lead, ownedPurchaseId ?? null, true);
+          return;
+        }
         proceedUnlock(lead);
       }}
       onPayCard={(kind) => {
         const lead = modalLead!;
         setModalLead(null);
+        const ownedPurchaseId = purchaseIdForOwnedLead(lead.id);
+        if (ownedPurchaseId || ownedIds.has(lead.id)) {
+          void openOwnedLead(lead, ownedPurchaseId ?? null, true);
+          return;
+        }
         tryCardPurchase(lead, kind);
       }}
       onDepositBonus={() => {
