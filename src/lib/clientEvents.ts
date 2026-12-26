@@ -32,8 +32,12 @@ export function reportClientEvent(input: {
   void (async () => {
     try {
       const headers = await authHeaders();
+      const code = safeCode(input.errorCode);
       const body: Record<string, unknown> = {
-        errorCode: safeCode(input.errorCode),
+        // Server `/api/client-events` reads `code`. Keep `errorCode` too so
+        // older collectors that already log that field stay intact.
+        code,
+        errorCode: code,
         step: input.step,
         screen: input.screen,
         platform: Platform.OS,

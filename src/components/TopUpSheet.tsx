@@ -10,6 +10,7 @@ import { buyerPayMethods, paymentMethodsFrom } from '@/lib/payMethods';
 import { ensureStripe, walletPaySheetOptions, cardDepositMethod, waitForPaymentIntent, cashAppFailureMessage, platformPayParams, paymentSheetCustomer } from '@/lib/stripePay';
 import { formatMoney } from '@/lib/money';
 import { errorCodeOf, reportClientEvent, reportPaymentSheetError } from '@/lib/clientEvents';
+import { routeIfPhoneUnverified } from '@/lib/openPhoneVerification';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Colors, FontSize, Spacing, Radius } from '@/theme';
 
@@ -218,6 +219,10 @@ export function TopUpSheet({
       const code = errorCodeOf(e, 'top_up_failed');
       reportClientEvent({ errorCode: code, step: 'top_up', screen: 'TopUpSheet', amountCents });
       if (code === 'account_on_hold' || code === 'dispute_hold') return;
+      if (routeIfPhoneUnverified(e)) {
+        onClose();
+        return;
+      }
       setRetryNote('Deposit failed. Try again or choose another method.');
     } finally {
       if (!pendingSecret.current) setBusy(false);
