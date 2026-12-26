@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { Linking } from 'react-native';
 import { useStripe } from '@stripe/stripe-react-native';
-import { isStripeReturnUrl } from '@/lib/stripePay';
+import { ensureStripe, isStripeReturnUrl } from '@/lib/stripePay';
 
 /** Completes Cash App and 3DS redirects back into the app. */
 export function StripeRedirectHandler() {
@@ -10,7 +10,10 @@ export function StripeRedirectHandler() {
   useEffect(() => {
     const handle = (url: string | null) => {
       if (!isStripeReturnUrl(url) || !url) return;
-      handleURLCallback(url).catch(() => {});
+      void ensureStripe().then((ready) => {
+        if (!ready) return;
+        handleURLCallback(url).catch(() => {});
+      });
     };
     Linking.getInitialURL().then(handle).catch(() => {});
     const sub = Linking.addEventListener('url', ({ url }) => handle(url));

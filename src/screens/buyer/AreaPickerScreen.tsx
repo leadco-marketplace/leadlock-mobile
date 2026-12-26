@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Switch, ScrollView, ActivityIndicator, TextInput, Dimensions } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Switch, ScrollView, ActivityIndicator, TextInput, Dimensions, Platform } from 'react-native';
 import MapView, { Circle, Marker, Region } from 'react-native-maps';
+import { androidMapsConfigured } from '@/lib/mapsAvailability';
 import { areasApi, placesApi, preferencesApi, PlacePrediction, ServiceArea } from '@/lib/api';
 import { ScreenShell } from '@/components/ScreenShell';
 import { Button } from '@/components/Button';
@@ -594,7 +595,8 @@ export function AreaPickerScreen({ route, navigation }: any) {
                 </Text>
               </View>
 
-              {/* Live map */}
+              {/* Live map — Android crashes if the Maps SDK key is missing. */}
+              {androidMapsConfigured() ? (
               <MapView
                 style={styles.map}
                 region={mapRegion}
@@ -626,6 +628,17 @@ export function AreaPickerScreen({ route, navigation }: any) {
                     </React.Fragment>
                   ))}
               </MapView>
+              ) : (
+                <View style={styles.mapEmptyState}>
+                  <Text style={styles.mapEmptyIcon}>🗺</Text>
+                  <Text style={styles.mapEmptyTitle}>Map unavailable</Text>
+                  <Text style={styles.mapEmptyHint}>
+                    {Platform.OS === 'android'
+                      ? 'The coverage map could not load on this device. Your selected areas and radius still apply.'
+                      : 'The coverage map could not load. Your selected areas and radius still apply.'}
+                  </Text>
+                </View>
+              )}
 
               {/* Radius quick-picker so buyer can see impact without switching tabs */}
               <View style={styles.mapRadiusRow}>

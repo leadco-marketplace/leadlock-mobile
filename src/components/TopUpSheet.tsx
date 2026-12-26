@@ -7,7 +7,7 @@ import { PaymentButtons } from '@/components/PaymentButtons';
 import { nabbitAlert } from '@/components/NabbitModal';
 import { walletApi, type BonusOffer, type CashAppStatus } from '@/api/wallet';
 import { buyerPayMethods, paymentMethodsFrom } from '@/lib/payMethods';
-import { ensureStripe, walletPaySheetOptions, cardDepositMethod, waitForPaymentIntent, cashAppFailureMessage, platformPayParams, paymentSheetCustomer } from '@/lib/stripePay';
+import { ensureStripe, walletPaySheetOptions, cardDepositMethod, waitForPaymentIntent, cashAppFailureMessage, platformPayParams, paymentSheetCustomer, STRIPE_UNAVAILABLE_MESSAGE } from '@/lib/stripePay';
 import { formatMoney } from '@/lib/money';
 import { errorCodeOf, reportClientEvent, reportPaymentSheetError } from '@/lib/clientEvents';
 import { routeIfPhoneUnverified } from '@/lib/openPhoneVerification';
@@ -156,7 +156,10 @@ export function TopUpSheet({
     try {
       if (kind === 'cashapp') {
         const intent = await walletApi.depositIntent(amountCents, 'cashapp');
-        await ensureStripe(intent.publishableKey);
+        if (!(await ensureStripe(intent.publishableKey))) {
+          setRetryNote(STRIPE_UNAVAILABLE_MESSAGE);
+          return;
+        }
         pendingSecret.current = intent.clientSecret;
         setConfirming(true);
         const { error: cashErr } = await confirmPayment(intent.clientSecret, { paymentMethodType: 'CashApp' });
@@ -173,7 +176,10 @@ export function TopUpSheet({
       }
 
       const intent = await walletApi.depositIntent(amountCents, cardDepositMethod());
-      await ensureStripe(intent.publishableKey);
+      if (!(await ensureStripe(intent.publishableKey))) {
+        setRetryNote(STRIPE_UNAVAILABLE_MESSAGE);
+        return;
+      }
 
       if (kind === 'wallet') {
         const { error: walletErr } = await confirmPlatformPayPayment(

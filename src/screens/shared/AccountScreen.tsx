@@ -13,7 +13,8 @@ import { Colors, FontSize, Spacing, Radius, Shadow } from '@/theme';
 import Constants from 'expo-constants';
 import * as Sentry from '@sentry/react-native';
 import { supabase } from '@/lib/supabase';
-import { useStripe, initStripe } from '@stripe/stripe-react-native';
+import { useStripe } from '@stripe/stripe-react-native';
+import { ensureStripe, STRIPE_UNAVAILABLE_MESSAGE } from '@/lib/stripePay';
 import { nabbitAlert } from '@/components/NabbitModal';
 import { TopUpSheet } from '@/components/TopUpSheet';
 import { preferencesApi } from '@/lib/api';
@@ -183,15 +184,11 @@ export function AccountScreen() {
     try {
       const { clientSecret, publishableKey } = await walletApi.depositIntent(amountCents, method);
 
-      // StripeProvider ships with a blank key, so initialize with the key the
-      // server returned (auto-matches test vs live) before presenting the sheet.
-      if (publishableKey) {
-        try {
-          await initStripe({
-            publishableKey,
-            merchantIdentifier: (Constants.expoConfig?.extra?.stripeMerchantId as string) ?? 'merchant.com.leadco.marketplace',
-          });
-        } catch { /* provider already initialized — fine */ }
+      // Initialize with the server key when present, otherwise the build-time
+      // publishable key. Do not open PaymentSheet / Cash App if Stripe is down.
+      if (!(await ensureStripe(publishableKey))) {
+        nabbitAlert('Payment error', STRIPE_UNAVAILABLE_MESSAGE);
+        return;
       }
 
       // returnURL is REQUIRED for the Cash App app-to-app redirect back into our
