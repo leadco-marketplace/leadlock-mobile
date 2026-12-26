@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, Platform, ActivityIndicator } from 'react-native';
 import { PlatformPay, PlatformPayButton, isPlatformPaySupported } from '@stripe/stripe-react-native';
-import { googlePayTestEnv } from '@/lib/stripePay';
+import { ensureStripe, googlePayTestEnv } from '@/lib/stripePay';
 import { Colors, FontSize, Radius, Spacing } from '@/theme';
 
 export function PaymentButtons({
@@ -29,9 +29,24 @@ export function PaymentButtons({
 
   useEffect(() => {
     let alive = true;
-    isPlatformPaySupported(
-      Platform.OS === 'android' ? { googlePay: { testEnv: googlePayTestEnv() } } : undefined,
-    ).then((ok) => { if (alive) setWalletReady(!!ok); }).catch(() => { if (alive) setWalletReady(false); });
+    (async () => {
+      // Android Google Pay calls PaymentConfiguration.getInstance(). If Stripe
+      // was never initialized (blank publishable key), that throws a fatal
+      // IllegalStateException. Initialize first; hide the wallet button if we cannot.
+      const ready = await ensureStripe();
+      if (!ready) {
+        if (alive) setWalletReady(false);
+        return;
+      }
+      try {
+        const ok = await isPlatformPaySupported(
+          Platform.OS === 'android' ? { googlePay: { testEnv: googlePayTestEnv() } } : undefined,
+        );
+        if (alive) setWalletReady(!!ok);
+      } catch {
+        if (alive) setWalletReady(false);
+      }
+    })();
     return () => { alive = false; };
   }, []);
 

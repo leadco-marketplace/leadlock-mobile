@@ -67,7 +67,7 @@
       [
         "react-native-maps",
         {
-          "googleMapsApiKey": ""
+          "androidGoogleMapsApiKey": ""
         }
       ],
       [
@@ -85,6 +85,7 @@
       "iosAppStoreId": "6768565789",
       "androidPackage": "com.leadco.marketplace",
       "stripePublishableKey": "",
+      "googleMapsApiKey": "",
       "stripeMerchantId": "merchant.com.leadco.marketplace",
       "eas": {
         "projectId": "3e1c2994-e789-4f94-9291-5495b4b74f2b"

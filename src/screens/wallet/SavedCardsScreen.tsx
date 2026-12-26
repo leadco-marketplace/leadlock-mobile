@@ -9,7 +9,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { SkeletonList } from '@/components/Skeleton';
 import { nabbitAlert } from '@/components/NabbitModal';
 import { walletApi, type SavedCard } from '@/api/wallet';
-import { ensureStripe, walletPaySheetOptions } from '@/lib/stripePay';
+import { ensureStripe, walletPaySheetOptions, STRIPE_UNAVAILABLE_MESSAGE } from '@/lib/stripePay';
 import { friendlyMessage } from '@/lib/friendlyError';
 import { errorCodeOf, reportClientEvent, reportPaymentSheetError } from '@/lib/clientEvents';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -54,7 +54,10 @@ export function SavedCardsScreen() {
         nabbitAlert('Add a card', 'Card setup is not available on this account yet. You can still pay with Apple Pay, Google Pay, or a card at checkout.');
         return;
       }
-      await ensureStripe(intent.publishableKey);
+      if (!(await ensureStripe(intent.publishableKey))) {
+        nabbitAlert('Could not add card', STRIPE_UNAVAILABLE_MESSAGE);
+        return;
+      }
       const { error: initErr } = await initPaymentSheet({
         ...walletPaySheetOptions('setup'),
         setupIntentClientSecret: intent.clientSecret,

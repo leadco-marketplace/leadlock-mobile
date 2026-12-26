@@ -14,7 +14,7 @@ import { walletApi, type BonusOffer, type CashAppStatus, type SavedCard, type Wa
 import { buyerPayMethods, paymentMethodsFrom } from '@/lib/payMethods';
 import { FreeLeadCard } from '@/components/FreeLeadCard';
 import { TourTarget } from '@/components/TourTarget';
-import { ensureStripe, walletPaySheetOptions, cardDepositMethod, waitForPaymentIntent, cashAppFailureMessage, paymentSheetCustomer } from '@/lib/stripePay';
+import { ensureStripe, walletPaySheetOptions, cardDepositMethod, waitForPaymentIntent, cashAppFailureMessage, paymentSheetCustomer, STRIPE_UNAVAILABLE_MESSAGE } from '@/lib/stripePay';
 import { Colors, FontSize, Spacing, Radius } from '@/theme';
 import { nabbitAlert } from '@/components/NabbitModal';
 
@@ -102,7 +102,10 @@ export function WalletScreen() {
     try {
       const apiMethod = method === 'card' ? cardDepositMethod() : method;
       const intent = await walletApi.depositIntent(amountCents, apiMethod);
-      await ensureStripe(intent.publishableKey);
+      if (!(await ensureStripe(intent.publishableKey))) {
+        setRetryNote(STRIPE_UNAVAILABLE_MESSAGE);
+        return;
+      }
       const balanceBefore = balance;
 
       if (method === 'cashapp') {
@@ -215,7 +218,9 @@ export function WalletScreen() {
     try {
       const res = await walletApi.repayChargeback();
       if (res.clientSecret) {
-        await ensureStripe(res.publishableKey);
+        if (!(await ensureStripe(res.publishableKey))) {
+          throw new Error(STRIPE_UNAVAILABLE_MESSAGE);
+        }
         const { error: initErr } = await initPaymentSheet({
           ...walletPaySheetOptions('payment'),
           paymentIntentClientSecret: res.clientSecret,
