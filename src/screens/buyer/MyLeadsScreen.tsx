@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View, Text, FlatList, StyleSheet, ActivityIndicator,
   TouchableOpacity, RefreshControl, AppState,
@@ -18,7 +18,104 @@ import { FreeLeadCard } from '@/components/FreeLeadCard';
 import { outcomeLabel, readJobOutcomes, type JobOutcome } from '@/lib/jobOutcomes';
 import { isFreeLeadPurchase } from '@/lib/freeLead';
 import { buyerStatsEvents } from '@/lib/buyerStatsEvents';
+import { MyLeadsSearchBar } from '@/components/MyLeadsSearchBar';
+import {
+  filterPurchasedLeads,
+  isMyLeadsFilterActive,
+  type MyLeadsDateFilter,
+} from '@/lib/myLeadsSearch';
+
+const SEARCH_DEBOUNCE_MS = 250;
 function formatPrice(cents: number) { return `$${(cents / 100).toFixed(2)}`; }
+
+function MyLeadsListHeader({
+  segment,
+  onSegment,
+  showSearch,
+  query,
+  onQueryChange,
+  onClearQuery,
+  dateFilter,
+  onDateFilterChange,
+  matchedCount,
+  totalCount,
+  filterActive,
+  error,
+  onRetry,
+  onOpenCallStats,
+}: {
+  segment?: BuySegment;
+  onSegment?: (segment: BuySegment) => void;
+  showSearch: boolean;
+  query: string;
+  onQueryChange: (value: string) => void;
+  onClearQuery: () => void;
+  dateFilter: MyLeadsDateFilter;
+  onDateFilterChange: (filter: MyLeadsDateFilter) => void;
+  matchedCount: number;
+  totalCount: number;
+  filterActive: boolean;
+  error: string | null;
+  onRetry: () => void;
+  onOpenCallStats: () => void;
+}) {
+  return (
+    <View>
+      {segment && onSegment ? <BuyNavPills segment={segment} onSegment={onSegment} /> : null}
+      <FreeLeadCard />
+      <TourTarget id="myleads-results">
+        <BuyerResultsDashboard />
+        {showSearch ? (
+          <MyLeadsSearchBar
+            query={query}
+            onQueryChange={onQueryChange}
+            onClearQuery={onClearQuery}
+            dateFilter={dateFilter}
+            onDateFilterChange={onDateFilterChange}
+            matchedCount={matchedCount}
+            totalCount={totalCount}
+            filterActive={filterActive}
+          />
+        ) : null}
+        <TouchableOpacity
+          onPress={onOpenCallStats}
+          activeOpacity={0.8}
+          delayPressIn={60}
+          accessibilityRole="button"
+          accessibilityLabel="Call stats"
+          style={{
+            backgroundColor: Colors.panel,
+            borderColor: Colors.borderOrange,
+            borderWidth: 2,
+            borderRadius: Radius.lg,
+            paddingHorizontal: Spacing.md,
+            paddingVertical: Spacing.sm,
+            marginBottom: Spacing.sm,
+            ...Shadow.card,
+            shadowColor: Colors.glowColor,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
+        >
+          <View>
+            <Text style={{ color: Colors.foreground, fontWeight: '800', fontSize: FontSize.sm }}>Call stats</Text>
+            <Text style={{ color: Colors.muted, fontSize: FontSize.xs, marginTop: 2 }}>How your purchased leads performed</Text>
+          </View>
+          <Text style={{ color: Colors.orange, fontWeight: '800' }}>›</Text>
+        </TouchableOpacity>
+      </TourTarget>
+      {error ? (
+        <View style={styles.errorBanner}>
+          <Text style={styles.errorText}>{error}</Text>
+          <TouchableOpacity onPress={onRetry} style={styles.errorRetry}>
+            <Text style={styles.errorRetryText}>↻ Retry</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+    </View>
+  );
+}
 
 /** Amount the buyer actually paid, including the platform fee. */
 function pricePaidCents(lead: PurchasedLead) {
@@ -103,6 +200,33 @@ export function MyLeadsScreen({
   const [refreshing, setRefreshing] = useState(false);
   const [error,      setError]      = useState<string | null>(null);
   const [outcomes,   setOutcomes]   = useState<Record<string, JobOutcome>>({});
+  const [query,      setQuery]      = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [dateFilter, setDateFilter] = useState<MyLeadsDateFilter>({ kind: 'any' });
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQuery(query), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  const filteredLeads = useMemo(
+    () => filterPurchasedLeads(leads, debouncedQuery, dateFilter),
+    [leads, debouncedQuery, dateFilter],
+  );
+  const filterActive = isMyLeadsFilterActive(debouncedQuery, dateFilter);
+
+  const clearSearch = useCallback(() => {
+    setQuery('');
+    setDebouncedQuery('');
+    setDateFilter({ kind: 'any' });
+  }, []);
+  const clearQueryOnly = useCallback(() => {
+    setQuery('');
+    setDebouncedQuery('');
+  }, []);
+  const openCallStats = useCallback(() => {
+    navigation.navigate('CallStats');
+  }, [navigation]);
 
   // Stable load function — only uses state setters (always-stable references)
   const load = useCallback(async (silent = false) => {
@@ -224,6 +348,29 @@ export function MyLeadsScreen({
     return () => { cancelled = true; };
   }, [awaitPurchaseId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const retryLoad = useCallback(() => { load(false); }, [load]);
+  const listHeader = useMemo(() => (
+    <MyLeadsListHeader
+      segment={segment}
+      onSegment={onSegment}
+      showSearch={leads.length > 0}
+      query={query}
+      onQueryChange={setQuery}
+      onClearQuery={clearQueryOnly}
+      dateFilter={dateFilter}
+      onDateFilterChange={setDateFilter}
+      matchedCount={filteredLeads.length}
+      totalCount={leads.length}
+      filterActive={filterActive}
+      error={error}
+      onRetry={retryLoad}
+      onOpenCallStats={openCallStats}
+    />
+  ), [
+    segment, onSegment, leads.length, query, clearQueryOnly, dateFilter,
+    filteredLeads.length, filterActive, error, retryLoad, openCallStats,
+  ]);
+
   if (loading) {
     return (
       <ScreenShell title="My Leads" scrollable={false}>
@@ -245,54 +392,13 @@ export function MyLeadsScreen({
     >
       <FlatList
         style={{ flex: 1 }}
-        data={leads}
+        data={filteredLeads}
+        extraData={{ outcomes, filterActive }}
         keyExtractor={(l) => l.purchase_id}
         renderItem={({ item }) => <PurchasedCard lead={item} outcome={outcomes[item.purchase_id] ?? null} />}
         keyboardShouldPersistTaps="handled"
-        ListHeaderComponent={
-          <View>
-            {segment && onSegment ? <BuyNavPills segment={segment} onSegment={onSegment} /> : null}
-            <FreeLeadCard />
-            <TourTarget id="myleads-results">
-            <BuyerResultsDashboard />
-            <TouchableOpacity
-              onPress={() => navigation.navigate('CallStats')}
-              activeOpacity={0.8}
-              delayPressIn={60}
-              accessibilityRole="button"
-              accessibilityLabel="Call stats"
-              style={{
-                backgroundColor: Colors.panel,
-                borderColor: Colors.borderOrange,
-                borderWidth: 2,
-                borderRadius: Radius.lg,
-                paddingHorizontal: Spacing.md,
-                paddingVertical: Spacing.sm,
-                marginBottom: Spacing.sm,
-                ...Shadow.card,
-                shadowColor: Colors.glowColor,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-              }}
-            >
-              <View>
-                <Text style={{ color: Colors.foreground, fontWeight: '800', fontSize: FontSize.sm }}>Call stats</Text>
-                <Text style={{ color: Colors.muted, fontSize: FontSize.xs, marginTop: 2 }}>How your purchased leads performed</Text>
-              </View>
-              <Text style={{ color: Colors.orange, fontWeight: '800' }}>›</Text>
-            </TouchableOpacity>
-            </TourTarget>
-            {error ? (
-              <View style={styles.errorBanner}>
-                <Text style={styles.errorText}>{error}</Text>
-                <TouchableOpacity onPress={() => load(false)} style={styles.errorRetry}>
-                  <Text style={styles.errorRetryText}>↻ Retry</Text>
-                </TouchableOpacity>
-              </View>
-            ) : null}
-          </View>
-        }
+        automaticallyAdjustKeyboardInsets
+        ListHeaderComponent={listHeader}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -302,18 +408,34 @@ export function MyLeadsScreen({
         }
         showsVerticalScrollIndicator={false}
         contentContainerStyle={
-          leads.length === 0 ? { flexGrow: 1, paddingHorizontal: 4 } : { paddingBottom: Spacing.xxl, paddingHorizontal: 4 }
+          filteredLeads.length === 0 ? { flexGrow: 1, paddingHorizontal: 4 } : { paddingBottom: Spacing.xxl, paddingHorizontal: 4 }
         }
         ListEmptyComponent={
-          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.sm, paddingTop: 80 }}>
-            <Text style={{ fontSize: 48 }}>🔒</Text>
-            <Text style={{ fontSize: FontSize.md, fontWeight: '600', color: Colors.foreground, textAlign: 'center' }}>
-              No unlocked leads yet
-            </Text>
-            <Text style={{ fontSize: FontSize.sm, color: Colors.muted }}>
-              Go to Live Feed to unlock your first lead.
-            </Text>
-          </View>
+          filterActive && leads.length > 0 ? (
+            <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.sm, paddingTop: 48, paddingHorizontal: Spacing.md }}>
+              <Text style={{ fontSize: FontSize.md, fontWeight: '700', color: Colors.foreground, textAlign: 'center' }}>
+                No leads match your search
+              </Text>
+              <TouchableOpacity
+                onPress={clearSearch}
+                style={styles.clearSearchBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Clear search"
+              >
+                <Text style={styles.clearSearchBtnText}>Clear search</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.sm, paddingTop: 80 }}>
+              <Text style={{ fontSize: 48 }}>🔒</Text>
+              <Text style={{ fontSize: FontSize.md, fontWeight: '600', color: Colors.foreground, textAlign: 'center' }}>
+                No unlocked leads yet
+              </Text>
+              <Text style={{ fontSize: FontSize.sm, color: Colors.muted }}>
+                Go to Live Feed to unlock your first lead.
+              </Text>
+            </View>
+          )
         }
       />
     </ScreenShell>
@@ -357,6 +479,18 @@ const styles = StyleSheet.create({
   notesLabel:   { fontSize: FontSize.xs - 2, fontWeight: '700', letterSpacing: 1, color: Colors.muted, textTransform: 'uppercase' },
   notesText:    { fontSize: FontSize.xs, color: Colors.textSecondary, lineHeight: 18 },
   purchasedAt:  { fontSize: FontSize.xs, color: Colors.muted },
+  clearSearchBtn: {
+    marginTop: Spacing.sm,
+    backgroundColor: Colors.accent,
+    borderRadius: Radius.md,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+  },
+  clearSearchBtnText: {
+    color: '#fff',
+    fontWeight: '800',
+    fontSize: FontSize.sm,
+  },
 
   errorBanner: {
     backgroundColor: 'rgba(248,113,113,0.12)',
