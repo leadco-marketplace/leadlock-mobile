@@ -12,7 +12,7 @@ import { Colors, Spacing, Radius, FontSize } from '@/theme';
  * a Sign Up CTA instead of the real screen.
  */
 
-type TabKey = 'myleads' | 'alerts' | 'account';
+type TabKey = 'myleads' | 'alerts' | 'account' | 'wallet' | 'inbox' | 'sell';
 
 const CONTENT: Record<TabKey, {
   emoji: string; title: string; headline: string; desc: string; bullets: string[];
@@ -50,9 +50,42 @@ const CONTENT: Record<TabKey, {
       'Notification and profile settings',
     ],
   },
+  wallet: {
+    emoji:    '💳',
+    title:    'Wallet',
+    headline: 'Fund once, unlock in one tap',
+    desc:     'Keep a balance so every lead is ready when it drops:',
+    bullets:  [
+      'Deposit with Apple Pay, Google Pay, Cash App, or a card',
+      'See bonus offers and wallet history',
+      'Refund unused balance back to the original method',
+    ],
+  },
+  inbox: {
+    emoji:    '🔔',
+    title:    'Inbox',
+    headline: 'Buyer messages about your leads',
+    desc:     'When a buyer cannot reach a customer, the conversation lands here:',
+    bullets:  [
+      'No answer, wrong number, or needs help',
+      'Grouped by the lead you submitted',
+      'Reply with one tap',
+    ],
+  },
+  sell: {
+    emoji:    '💼',
+    title:    'Sell',
+    headline: 'Sell your leads',
+    desc:     'Turn extra jobs into income:',
+    bullets:  [
+      'Submit a lead from the form or chat',
+      'Text leads in with Text-to-Submit',
+      'Track sales and withdraw earnings',
+    ],
+  },
 };
 
-export function GuestLockedScreen({ tab }: { tab: TabKey }) {
+export function GuestLockedScreen({ tab, headerExtra }: { tab: TabKey; headerExtra?: React.ReactNode }) {
   const { exitGuestToSignup, signOut } = useAuth();
   const { mode } = useTheme();
   const styles = useMemo(makeStyles, [mode]);
@@ -60,6 +93,7 @@ export function GuestLockedScreen({ tab }: { tab: TabKey }) {
 
   return (
     <ScreenShell title={c.title} scrollable={false}>
+      {headerExtra}
       <View style={styles.center}>
         <View style={styles.card}>
           <Text style={styles.emoji}>{c.emoji}</Text>

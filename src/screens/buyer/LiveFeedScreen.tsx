@@ -1,31 +1,46 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  View, Text, FlatList, StyleSheet, ActivityIndicator,
-  TouchableOpacity, Linking, Alert,
-  LayoutAnimation, Platform, UIManager,
-} from 'react-native';
+import { View, Text, FlatList, StyleSheet, ActivityIndicator, TouchableOpacity, LayoutAnimation, Platform, UIManager, AppState } from 'react-native';
 import * as Location from 'expo-location';
 import { useNavigation, useRoute, RouteProp, useFocusEffect } from '@react-navigation/native';
 import { notificationEvents } from '@/lib/notificationEvents';
 import { StackActions } from '@react-navigation/native';
 import { supabase } from '@/lib/supabase';
-import { leadsApi, paymentsApi, preferencesApi, Lead, Preference, BuyerLocation } from '@/lib/api';
-import { HIDE_IN_APP_FUNDING } from '@/lib/payments-policy';
-import { useStripe, initStripe } from '@stripe/stripe-react-native';
+import { leadsApi, paymentsApi, preferencesApi, Lead, Preference, BuyerLocation, FeedFallback } from '@/lib/api';
+import { walletApi, type BonusOffer } from '@/api/wallet';
+import { buyerPayMethods, paymentMethodsFrom } from '@/lib/payMethods';
+import { leadPaymentsApi } from '@/api/payments';
+import { ensureStripe, walletPaySheetOptions, platformPayParams, paymentSheetCustomer } from '@/lib/stripePay';
+import { useStripe } from '@stripe/stripe-react-native';
+import * as Haptics from 'expo-haptics';
+import { SkeletonList } from '@/components/Skeleton';
+import { BuyNavPills, type BuySegment } from '@/components/BuyNavPills';
+import { FreeLeadCard } from '@/components/FreeLeadCard';
 import { LeadCard }      from '@/components/LeadCard';
 import { UnlockModal }   from '@/components/UnlockModal';
 import { ScreenShell }   from '@/components/ScreenShell';
 import { Colors, FontSize, Spacing, Radius, Shadow } from '@/theme';
 import { useTheme }      from '@/contexts/ThemeContext';
 import { useAuth }       from '@/contexts/AuthContext';
-import Constants from 'expo-constants';
-
-const WEB_APP = (Constants.expoConfig?.extra?.apiBaseUrl as string) ?? 'https://www.nabbitmarketplace.com';
+import { nabbitAlert } from '@/components/NabbitModal';
+import { friendlyMessage } from '@/lib/friendlyError';
+import { errorCodeOf, reportClientEvent, reportPaymentSheetError } from '@/lib/clientEvents';
+import { ALREADY_OWNED_MESSAGE, purchaseIdFrom, readAlreadyOwned } from '@/lib/alreadyOwned';
+import { hideOwnedLeads, ownedLeadIds, ownedLeadsLoaded, purchaseIdForOwnedLead, refreshOwnedLeads, rememberOwnedLead } from '@/lib/ownedLeads';
+import { buyerStatsEvents } from '@/lib/buyerStatsEvents';
+import { ApiError } from '@/api/client';
 
 // LayoutAnimation is enabled by default on iOS; Android needs the experimental
 // flag (guarded — it's a no-op on the new architecture where it's always on).
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
+}
+
+function leadUnlockFailureMessage(st: { status?: string; failureReason?: string | null; failure_reason?: string | null; leadGone?: boolean }): string {
+  const reason = String(st.failureReason ?? st.failure_reason ?? '');
+  if (st.status === 'refunded' || st.leadGone || /refund|finalize_failed|already_sold/i.test(reason)) {
+    return 'This lead could not be unlocked. Your payment was refunded.';
+  }
+  return 'Payment was not completed. You were not charged.';
 }
 
 // Route params this screen accepts (from push-notification tap or deep link)
@@ -42,27 +57,44 @@ function matchesPreferences(lead: Lead, prefs: Preference[]): boolean {
   });
 }
 
-export function LiveFeedScreen() {
+export function LiveFeedScreen({
+  segment,
+  onSegment,
+}: {
+  segment?: BuySegment;
+  onSegment?: (segment: BuySegment) => void;
+} = {}) {
   const { profile, refreshProfile, isGuest, signOut, exitGuestToSignup } = useAuth();
-  const { initPaymentSheet, presentPaymentSheet } = useStripe();
+  const { initPaymentSheet, presentPaymentSheet, confirmPlatformPayPayment, confirmPayment, retrievePaymentIntent } = useStripe();
   const navigation  = useNavigation<any>();
   const route       = useRoute<RouteProp<{ LiveFeed: LiveFeedRouteParams }, 'LiveFeed'>>();
 
   useTheme(); // re-render stat cards on theme change
 
   const [leads,         setLeads]        = useState<Lead[]>([]);
+  const [fallbackLeads, setFallbackLeads] = useState<Lead[]>([]);
+  const [fallbackMeta,  setFallbackMeta] = useState<FeedFallback | null>(null);
+  const [ownedIds,      setOwnedIds]     = useState<Set<string>>(new Set());
   const [loading,       setLoading]      = useState(true);
   const [refreshing,    setRefreshing]   = useState(false);
   const [unlocking,     setUnlocking]    = useState<string | null>(null);
+  const [confirmingPurchase, setConfirmingPurchase] = useState(false);
+  const [payRetryNote, setPayRetryNote] = useState<string | null>(null);
+  const [leadPayMethods, setLeadPayMethods] = useState(() => buyerPayMethods(undefined));
+  const [cashAppOk, setCashAppOk] = useState(true);
+  const pendingCashApp = useRef<{ lead: Lead; purchaseId: string; clientSecret: string } | null>(null);
+  const finishingCashApp = useRef(false);
   const [error,         setError]        = useState<string | null>(null);
   const [buyerLocation, setBuyerLocation] = useState<BuyerLocation>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [modalLead,     setModalLead]    = useState<Lead | null>(null);
-  const [showMyMatches, setShowMyMatches] = useState(true);
+  const [showMyMatchesLocal, setShowMyMatchesLocal] = useState(true);
+  const showMyMatches = segment ? segment === 'matches' : showMyMatchesLocal;
   const [preferences,   setPreferences]  = useState<Preference[]>([]);
   // Leads currently in the 4-second "just sold" hold: they keep their list
   // position (sorted as if still available) and render with the SOLD stamp.
   const [justSoldIds,   setJustSoldIds]  = useState<Set<string>>(new Set());
+  const [bonusOffer,    setBonusOffer]   = useState<BonusOffer | null>(null);
 
   const flatListRef = useRef<FlatList<Lead>>(null);
   // Always holds the latest `load` so the realtime subscription isn't stale
@@ -150,12 +182,26 @@ export function LiveFeedScreen() {
       // independent of client-side pref-loading state. That kills the stale-
       // closure race where a focus/realtime load captured empty prefs and
       // intermittently pulled every category (real estate, etc.). Guests browse all.
-      const data = await leadsApi.getLive(loc ?? buyerLocation ?? undefined, { matched: !isGuest });
+      if (!isGuest && (!silent || !ownedLeadsLoaded())) {
+        const nextOwned = await refreshOwnedLeads();
+        setOwnedIds(nextOwned);
+      }
+      const owned = isGuest ? new Set<string>() : ownedLeadIds();
+      const feed = await leadsApi.getLiveFeed(loc ?? buyerLocation ?? undefined, {
+        matched: !isGuest,
+        includeFallback: !isGuest,
+      });
+      const data = hideOwnedLeads(feed.leads, owned);
+      const nextFallback = hideOwnedLeads(feed.fallback?.leads ?? [], owned);
       // Signature of what actually matters visually (id + status + price). If it
       // is identical to the last render, SKIP setLeads entirely — this lets us
       // poll fast (every ~2s, for near-instant sold removal) WITHOUT re-rendering
       // the whole FlatList every tick when nothing changed (the flicker source).
-      const sig = data.map(l => `${l.id}:${l.status}:${l.price_cents}`).join('|');
+      const sig = [
+        data.map(l => `${l.id}:${l.status}:${l.price_cents}`).join('|'),
+        nextFallback.map(l => `${l.id}:${l.status}:${l.price_cents}`).join('|'),
+        [...owned].sort().join(','),
+      ].join('::');
       if (sig === feedSigRef.current) { setError(null); return; }
       // Diff against the previous snapshot: any lead the viewer could see as
       // available/reserved that is now sold enters the "just sold" hold —
@@ -172,6 +218,8 @@ export function LiveFeedScreen() {
       prevStatusesRef.current = new Map(data.map(l => [l.id, l.status]));
       feedSigRef.current = sig;
       setLeads(data);
+      setFallbackLeads(nextFallback);
+      setFallbackMeta(feed.fallback && nextFallback.length > 0 ? { ...feed.fallback, leads: nextFallback } : null);
       setError(null);
     } catch (e: any) {
       setError(e.message);
@@ -205,10 +253,17 @@ export function LiveFeedScreen() {
   useFocusEffect(
     React.useCallback(() => {
       load(true, buyerLocation ?? undefined);
+      if (!isGuest) {
+        refreshOwnedLeads().then((ids) => setOwnedIds(ids)).catch(() => {});
+      }
       // Refresh the wallet balance too — a deposit may have settled while the
       // user was on another tab / in the Stripe checkout. Without this the
       // balance chip only updated after an unrelated action.
       refreshProfile();
+      walletApi.bonusOffer().then(setBonusOffer).catch(() => setBonusOffer(null));
+      walletApi.summary().then((summary) => {
+        if (summary.paymentMethods) setLeadPayMethods(buyerPayMethods(summary.paymentMethods));
+      }).catch(() => {});
       // Pick up a highlight that was emitted before this screen got focus
       // (cold-start: emit fires before LiveFeedScreen subscribes).
       const pending = notificationEvents.consume();
@@ -294,22 +349,31 @@ export function LiveFeedScreen() {
   // ── "My Matches" filter: only show leads matching any saved alert pref ────
   const hasPreferences = preferences.length > 0;
 
-  const displayLeads = useMemo(() => {
-    if (!showMyMatches || !hasPreferences) return sortedLeads;
+  const primaryLeads = useMemo(() => {
+    const visible = hideOwnedLeads(sortedLeads, ownedIds);
+    if (!showMyMatches || !hasPreferences) return visible;
     // Use the server-computed is_match flag (same logic as the alert engine)
     // so anything that triggered an alert also appears under My Matches.
     // Fall back to the local category/state check only if the flag is absent
     // (older API responses).
-    return sortedLeads.filter(l =>
+    return visible.filter(l =>
       typeof l.is_match === 'boolean' ? l.is_match : matchesPreferences(l, preferences)
     );
-  }, [sortedLeads, showMyMatches, preferences, hasPreferences]);
+  }, [sortedLeads, showMyMatches, preferences, hasPreferences, ownedIds]);
+
+  const visibleFallbackLeads = useMemo(
+    () => hideOwnedLeads(fallbackLeads, ownedIds),
+    [fallbackLeads, ownedIds],
+  );
+
+  const showingFallback = primaryLeads.length === 0 && visibleFallbackLeads.length > 0;
+  const displayLeads = showingFallback ? visibleFallbackLeads : primaryLeads;
 
   // Count how many leads match regardless of toggle state (for the badge)
   const matchCount = useMemo(
-    () => sortedLeads.filter(l =>
+    () => hideOwnedLeads(sortedLeads, ownedIds).filter(l =>
       typeof l.is_match === 'boolean' ? l.is_match : matchesPreferences(l, preferences)).length,
-    [sortedLeads, preferences],
+    [sortedLeads, preferences, ownedIds],
   );
 
   // ── Scroll to highlighted lead once (does NOT reset the highlight) ────────
@@ -360,60 +424,109 @@ export function LiveFeedScreen() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   ), [isGuest, profile?.role, unlocking, highlightedId, justSoldIds]);
 
+  function removeLeadFromFeeds(leadId: string) {
+    selfPurchasedRef.current.add(leadId);
+    feedSigRef.current = '';
+    setLeads(prev => prev.filter(l => l.id !== leadId));
+    setFallbackLeads(prev => prev.filter(l => l.id !== leadId));
+    setOwnedIds(prev => {
+      const next = new Set(prev);
+      next.add(leadId);
+      return next;
+    });
+  }
+
+  async function resolveOwnedPurchaseId(leadId: string, hinted?: string | null): Promise<string | null> {
+    if (hinted) return hinted;
+    const cached = purchaseIdForOwnedLead(leadId);
+    if (cached) return cached;
+    try {
+      const rows = await leadsApi.getPurchased();
+      const found = rows.find((row) => row.id === leadId);
+      if (found?.purchase_id) {
+        rememberOwnedLead(leadId, found.purchase_id);
+        return found.purchase_id;
+      }
+    } catch { /* fall through */ }
+    return null;
+  }
+
+  async function openOwnedLead(lead: Lead, purchaseId: string | null, alreadyOwned: boolean) {
+    setModalLead(null);
+    setPayRetryNote(null);
+    if (purchaseId) rememberOwnedLead(lead.id, purchaseId);
+    removeLeadFromFeeds(lead.id);
+    buyerStatsEvents.emit();
+    await refreshProfile();
+    if (alreadyOwned) nabbitAlert(ALREADY_OWNED_MESSAGE);
+    const resolved = purchaseId ?? await resolveOwnedPurchaseId(lead.id);
+    if (resolved) {
+      navigation.dispatch(StackActions.push('LeadDetail', {
+        leadId: lead.id,
+        purchaseId: resolved,
+        justPurchased: !alreadyOwned,
+      }));
+      return;
+    }
+    nabbitAlert(alreadyOwned ? ALREADY_OWNED_MESSAGE : 'Lead unlocked', 'Open My Leads to view this purchase.');
+  }
+
+  async function handleAlreadyOwnedResponse(lead: Lead, source: unknown): Promise<boolean> {
+    const owned = readAlreadyOwned(source);
+    if (!owned) return false;
+    await openOwnedLead(lead, owned.purchaseId || null, true);
+    return true;
+  }
+
   // ── Unlock handler ─────────────────────────────────────────────────────────
   function handleUnlock(lead: Lead) {
+    const ownedPurchaseId = purchaseIdForOwnedLead(lead.id);
+    if (ownedPurchaseId || ownedIds.has(lead.id)) {
+      void openOwnedLead(lead, ownedPurchaseId ?? null, true);
+      return;
+    }
     setModalLead(lead);  // open the payment modal
+  }
+
+  function markSold(leadId: string) {
+    prevStatusesRef.current.set(leadId, 'sold');
+    setLeads(prev => prev.map(l =>
+      l.id === leadId ? { ...l, status: 'sold', sold_at: new Date().toISOString() } : l
+    ));
+    setFallbackLeads(prev => prev.map(l =>
+      l.id === leadId ? { ...l, status: 'sold', sold_at: new Date().toISOString() } : l
+    ));
   }
 
   async function proceedUnlock(lead: Lead) {
     setUnlocking(lead.id);
     try {
-      const { purchase_id } = await leadsApi.unlock(lead.id);
-      // This user bought it — never show them the "just sold" stamp for it
-      selfPurchasedRef.current.add(lead.id);
-      await refreshProfile();   // update credit balance
-      // Pass purchase_id so LeadDetailScreen can look up the specific purchase
-      // directly rather than scanning all purchases — avoids the 6-second polling
-      // race that showed "not unlocked" when the DB write was briefly invisible.
-      // StackActions.push always creates a fresh screen instance in the parent
-      // Stack navigator regardless of the current Tab context. navigation.push()
-      // alone is a Stack-only method and is not available on Tab navigation
-      // objects — calling it from here would fail silently and fall back to the
-      // deduplicating navigate(), which is exactly the bug we're fixing.
-      navigation.dispatch(StackActions.push('LeadDetail', { leadId: lead.id, purchaseId: purchase_id, justPurchased: true }));
+      const result = await leadsApi.unlock(lead.id);
+      if (await handleAlreadyOwnedResponse(lead, result)) return;
+      const purchaseId = purchaseIdFrom(result);
+      if (!purchaseId) {
+        nabbitAlert('Could not unlock', 'Something went wrong. Please try again.');
+        return;
+      }
+      rememberOwnedLead(lead.id, purchaseId);
+      removeLeadFromFeeds(lead.id);
+      buyerStatsEvents.emit();
+      await refreshProfile();
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      navigation.dispatch(StackActions.push('LeadDetail', { leadId: lead.id, purchaseId, justPurchased: true }));
     } catch (e: any) {
+      if (await handleAlreadyOwnedResponse(lead, e instanceof ApiError ? e.body : e)) return;
       if (e.message === 'insufficient_credits') {
-        // Store builds (iOS + Android): no in-app card purchase (App Store 3.1.1
-        // + Google Play Payments policy). The buyer unlocks only from existing
-        // wallet balance; funding happens on the web.
-        if (HIDE_IN_APP_FUNDING) {
-          Alert.alert(
-            'Not enough balance',
-            "You don't have enough balance to unlock this lead. Add funds to your wallet from your account on the web, then unlock instantly from your balance.",
-            [{ text: 'OK' }]
-          );
-          return;
-        }
-        // Web only: new buyers get an in-app debit-card trial for their first 3
-        // leads (native PaymentSheet). Once used up the server returns
-        // card_intro_exhausted and we route to ACH.
-        await tryCardIntroPurchase(lead);
-      } else if (e.message === 'already_sold') {
-        // Mark the previous-snapshot status as sold too, so the follow-up
-        // refetch doesn't re-trigger a stamp (the user already got this alert
-        // and the card has already sunk via the local update below).
-        prevStatusesRef.current.set(lead.id, 'sold');
-        setLeads(prev => prev.map(l =>
-          l.id === lead.id ? { ...l, status: 'sold', sold_at: new Date().toISOString() } : l
-        ));
-        Alert.alert(
-          '🔒 Lead Just Sold',
-          'Another buyer purchased this lead a moment before you.',
-          [{ text: 'OK' }]
-        );
+        setModalLead(lead);
+      } else if (e.code === 'already_sold' || e.message === 'already_sold') {
+        markSold(lead.id);
+        nabbitAlert('Lead just sold', 'This lead was just sold to another buyer. You were not charged.');
         load(true);
+      } else if (e.code === 'already_purchased' || e.message === 'already_purchased') {
+        const purchaseId = await resolveOwnedPurchaseId(lead.id, purchaseIdFrom(e?.body));
+        await openOwnedLead(lead, purchaseId, true);
       } else {
-        Alert.alert('⚠️ Unlock Error', e.message ?? 'Something went wrong. Please try again.');
+        nabbitAlert('Could not unlock', e.message ?? 'Something went wrong. Please try again.');
         setError(e.message);
       }
     } finally {
@@ -421,90 +534,212 @@ export function LiveFeedScreen() {
     }
   }
 
-  // ── In-app debit-card / Apple Pay purchase (first 3 leads) ─────────────────
-  // Opens Stripe's native PaymentSheet. On success the Stripe webhook finalizes
-  // the purchase (debit-only check, mark sold, credit provider); we then open
-  // the lead. If the intro trial is exhausted, route to ACH Add Funds.
-  async function tryCardIntroPurchase(lead: Lead) {
+  async function finishCashAppPurchase(lead: Lead, purchaseId: string) {
+    if (finishingCashApp.current) return;
+    finishingCashApp.current = true;
+    setConfirmingPurchase(true);
     try {
-      const intent = await paymentsApi.createCardIntent(lead.id);
-
-      // If the app config has no publishable key yet, use the one the server
-      // returned so PaymentSheet can still initialize.
-      if (intent.publishableKey) {
+      let paid = false;
+      for (let i = 0; i < 16; i++) {
         try {
-          await initStripe({
-            publishableKey: intent.publishableKey,
-            merchantIdentifier: (Constants.expoConfig?.extra?.stripeMerchantId as string) ?? 'merchant.com.leadco.marketplace',
-          });
-        } catch { /* provider already initialized — fine */ }
+          const st = await leadPaymentsApi.pollCardIntent(lead.id, purchaseId);
+          if (await handleAlreadyOwnedResponse(lead, st)) return;
+          if (st.leadGone || st.status === 'refunded') {
+            markSold(lead.id);
+            nabbitAlert('Lead just sold', st.message ?? 'Another buyer purchased this lead a moment before you. Your payment was refunded.');
+            load(true);
+            return;
+          }
+          if (st.status === 'paid') { paid = true; break; }
+          if (st.status === 'failed') {
+            setConfirmingPurchase(false);
+            setPayRetryNote('Payment was not completed. Try again or choose another method.');
+            setModalLead(lead);
+            return;
+          }
+        } catch { /* webhook may still be catching up */ }
+        await new Promise((r) => setTimeout(r, 800));
+      }
+      rememberOwnedLead(lead.id, purchaseId);
+      removeLeadFromFeeds(lead.id);
+      buyerStatsEvents.emit();
+      await refreshProfile();
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      if (!paid) nabbitAlert('Payment received', 'We are unlocking your lead now.');
+      navigation.dispatch(StackActions.push('LeadDetail', { leadId: lead.id, purchaseId, justPurchased: true }));
+    } finally {
+      pendingCashApp.current = null;
+      finishingCashApp.current = false;
+      setConfirmingPurchase(false);
+    }
+  }
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      const pending = pendingCashApp.current;
+      if (state !== 'active' || !pending || finishingCashApp.current) return;
+      retrievePaymentIntent(pending.clientSecret).then(({ paymentIntent }) => {
+        if (paymentIntent?.status === 'Succeeded' || paymentIntent?.status === 'Processing') {
+          finishCashAppPurchase(pending.lead, pending.purchaseId).catch(() => {});
+          return;
+        }
+        pendingCashApp.current = null;
+        setConfirmingPurchase(false);
+        setPayRetryNote('Payment was not completed. Try again or choose another method.');
+        setModalLead(pending.lead);
+      }).catch(() => {
+        pendingCashApp.current = null;
+        setConfirmingPurchase(false);
+        setPayRetryNote('Payment was not completed. Try again or choose another method.');
+        setModalLead(pending.lead);
+      });
+    });
+    return () => sub.remove();
+  }, []);
+
+  async function tryCardPurchase(lead: Lead, kind: 'wallet' | 'card' | 'cashapp' = 'card') {
+    try {
+      const intent = await paymentsApi.createCardIntent(lead.id, kind === 'cashapp' ? 'cashapp' : undefined);
+      if (await handleAlreadyOwnedResponse(lead, intent)) return;
+      if (!intent.clientSecret) {
+        nabbitAlert('Payment error', 'Could not start payment.');
+        return;
+      }
+      const offered = paymentMethodsFrom(intent);
+      if (offered) setLeadPayMethods(buyerPayMethods(offered));
+      if (kind === 'cashapp' && intent.method !== 'cashapp') {
+        setCashAppOk(false);
+        nabbitAlert('Cash App Pay unavailable', 'Cash App Pay is not available for lead checkout yet. Pay with Apple Pay, Google Pay, or a card.');
+        return;
+      }
+      await ensureStripe(intent.publishableKey);
+
+      if (kind === 'cashapp') {
+        pendingCashApp.current = { lead, purchaseId: intent.purchaseId, clientSecret: intent.clientSecret };
+        setConfirmingPurchase(true);
+        const { error: cashErr } = await confirmPayment(intent.clientSecret, { paymentMethodType: 'CashApp' });
+        if (cashErr) {
+          pendingCashApp.current = null;
+          setConfirmingPurchase(false);
+          reportPaymentSheetError(cashErr, 'cashapp', 'LiveFeed', intent.amountCents);
+          setPayRetryNote('Cash App payment was not completed. Try again or choose another method.');
+          setModalLead(lead);
+          return;
+        }
+        await finishCashAppPurchase(lead, intent.purchaseId);
+        return;
       }
 
+      if (kind === 'wallet') {
+        const { error: walletErr } = await confirmPlatformPayPayment(
+          intent.clientSecret,
+          platformPayParams(intent.amountCents, 'Nabbit Marketplace'),
+        );
+        if (walletErr) {
+          reportPaymentSheetError(walletErr, 'platform_pay', 'LiveFeed', intent.amountCents);
+          setPayRetryNote(walletErr.code === 'Canceled'
+            ? 'Payment canceled. Try again or choose another method.'
+            : 'Payment not completed. Try again or choose another method.');
+          setModalLead(lead);
+          return;
+        }
+      } else {
       const { error: initErr } = await initPaymentSheet({
-        merchantDisplayName: 'Nabbit Marketplace',
-        customerId: intent.customerId,
-        customerEphemeralKeySecret: intent.ephemeralKey,
+        ...walletPaySheetOptions('payment'),
+        ...paymentSheetCustomer(intent),
         paymentIntentClientSecret: intent.clientSecret,
-        // Apple Pay is disabled until the Apple Merchant ID is created (see
-        // Card-Intro-Setup.md). Card payments work without it. To re-enable,
-        // restore `applePay: { merchantCountryCode: 'US' }` and the
-        // merchantIdentifier in app.json, then rebuild.
+        applePay: undefined,
+        googlePay: undefined,
         allowsDelayedPaymentMethods: false,
       });
       if (initErr) {
-        Alert.alert('Payment error', initErr.message ?? 'Could not start payment.');
+        reportPaymentSheetError(initErr, 'payment_sheet_init', 'LiveFeed', intent.amountCents);
+        nabbitAlert('Payment error', initErr.message ?? 'Could not start payment.');
         return;
       }
 
       const { error: payErr } = await presentPaymentSheet();
       if (payErr) {
-        // User cancelling the sheet is not an error we should surface loudly.
-        if (payErr.code !== 'Canceled') {
-          Alert.alert('Payment not completed', payErr.message ?? 'Please try again.');
-        }
+        reportPaymentSheetError(payErr, 'card', 'LiveFeed', intent.amountCents);
+        setPayRetryNote(payErr.code === 'Canceled'
+          ? 'Payment canceled. Try again or choose another method.'
+          : 'Payment not completed. Try again or choose another method.');
+        setModalLead(lead);
         return;
       }
+      }
 
-      // Payment succeeded. The webhook finalizes the purchase; LeadDetail polls
-      // for it. Note: a credit card would be auto-refunded server-side.
-      // This user bought it — never show them the "just sold" stamp for it.
       selfPurchasedRef.current.add(lead.id);
+      let paid = false;
+      for (let i = 0; i < 8; i++) {
+        try {
+          const st = await leadPaymentsApi.pollCardIntent(lead.id, intent.purchaseId);
+          if (await handleAlreadyOwnedResponse(lead, st)) return;
+          if (st.leadGone || st.status === 'refunded') {
+            markSold(lead.id);
+            nabbitAlert('Lead just sold', st.message ?? 'Another buyer purchased this lead a moment before you. Your card was refunded.');
+            load(true);
+            return;
+          }
+          if (st.status === 'paid') { paid = true; break; }
+          if (st.status === 'failed') {
+            reportClientEvent({ errorCode: st.failureReason || 'payment_failed', step: 'payment', screen: 'LiveFeed', amountCents: intent.amountCents });
+            setPayRetryNote(`${leadUnlockFailureMessage(st)} Try again or choose another method.`);
+            setModalLead(lead);
+            return;
+          }
+        } catch { /* webhook may still be catching up */ }
+        await new Promise((r) => setTimeout(r, 700));
+      }
+      rememberOwnedLead(lead.id, intent.purchaseId);
+      removeLeadFromFeeds(lead.id);
+      buyerStatsEvents.emit();
       await refreshProfile();
-      Alert.alert(
-        '✅ Payment received',
-        "We're unlocking your lead now. If you paid with a credit card, it will be refunded — this trial is debit-card only.",
-      );
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      if (!paid) {
+        nabbitAlert('Payment received', 'We are unlocking your lead now.');
+      }
       navigation.dispatch(StackActions.push('LeadDetail', { leadId: lead.id, purchaseId: intent.purchaseId, justPurchased: true }));
     } catch (ce: any) {
-      if (ce.message === 'card_intro_exhausted') {
-        Alert.alert(
-          'Add funds to continue',
-          "You've used your 3 card purchases. Add funds by bank (ACH) to keep buying leads — it's cheaper and unlocks instantly from your balance.",
+      if (await handleAlreadyOwnedResponse(lead, ce instanceof ApiError ? ce.body : ce)) return;
+      if (ce.code === 'already_purchased' || ce.message === 'already_purchased') {
+        const purchaseId = await resolveOwnedPurchaseId(lead.id, purchaseIdFrom(ce?.body));
+        await openOwnedLead(lead, purchaseId, true);
+      } else if (ce.code === 'already_sold' || ce.message === 'already_sold') {
+        markSold(lead.id);
+        nabbitAlert('Lead just sold', 'This lead was just sold to another buyer. You were not charged.');
+        load(true);
+      } else if (ce.message === 'card_intro_exhausted') {
+        nabbitAlert(
+          'Pay from your wallet',
+          bonusOffer
+            ? 'Card checkout is not available for this lead right now. Deposit and get a bonus, then unlock from your balance.'
+            : 'Card checkout is not available for this lead right now. Add funds to your wallet, then unlock from your balance.',
           [
             { text: 'Cancel', style: 'cancel' },
-            { text: 'Add Funds', onPress: () => navigation.navigate('Account') },
-          ]
+            { text: 'Open wallet', onPress: () => navigation.navigate('Wallet') },
+          ],
         );
-      } else if (ce.message === 'already_sold' || ce.message === 'already_purchased') {
-        // Keep the previous-snapshot status in sync so the refetch doesn't
-        // re-trigger a stamp for a sale the user was already alerted about.
-        prevStatusesRef.current.set(lead.id, 'sold');
-        setLeads(prev => prev.map(l =>
-          l.id === lead.id ? { ...l, status: 'sold', sold_at: new Date().toISOString() } : l
-        ));
-        Alert.alert('🔒 Lead Just Sold', 'Another buyer purchased this lead a moment before you.');
-        load(true);
+      } else if (kind === 'cashapp' && /method|cashapp|unsupported|not_supported/i.test(String(ce?.code ?? ce?.message ?? ''))) {
+        setCashAppOk(false);
+        nabbitAlert('Cash App Pay unavailable', 'Cash App Pay is not available for lead checkout yet. Pay with Apple Pay, Google Pay, or a card.');
+      } else if (ce.code === 'account_on_hold' || ce.code === 'dispute_hold' || ce.message === 'account_on_hold' || ce.message === 'dispute_hold') {
+        return;
       } else {
-        Alert.alert('Payment error', ce.message ?? 'Something went wrong. Please try again.');
+        reportClientEvent({ errorCode: errorCodeOf(ce, 'payment_failed'), step: 'payment', screen: 'LiveFeed', amountCents: lead.buyer_price_cents ?? lead.price_cents });
+        setPayRetryNote('Payment was not completed. Try again or choose another method.');
+        setModalLead(lead);
       }
+    } finally {
+      if (!pendingCashApp.current) setConfirmingPurchase(false);
     }
   }
 
   if (loading) {
     return (
       <ScreenShell scrollable={false}>
-        <View style={styles.centered}>
-          <ActivityIndicator color={Colors.orange} size="large" />
+        <View style={{ padding: Spacing.md }}>
+          <SkeletonList count={5} />
         </View>
       </ScreenShell>
     );
@@ -566,29 +801,21 @@ export function LiveFeedScreen() {
         </View>
       )}
 
-      {/* ── My Matches / All Leads toggle ─────────────────────────── */}
-      {!isGuest && hasPreferences && (
-        <View style={[styles.toggleBar, { backgroundColor: Colors.panel, borderColor: Colors.borderOrange }]}>
-          <TouchableOpacity
-            style={[styles.toggleBtn, { backgroundColor: showMyMatches ? Colors.orange : 'transparent' }]}
-            onPress={() => setShowMyMatches(true)}
-            activeOpacity={0.8}
-          >
-            <Text style={[styles.toggleBtnText, { color: showMyMatches ? '#fff' : Colors.muted }]}>
-              🎯 My Matches{matchCount > 0 ? ` · ${matchCount}` : ''}
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.toggleBtn, { backgroundColor: !showMyMatches ? Colors.orange : 'transparent' }]}
-            onPress={() => setShowMyMatches(false)}
-            activeOpacity={0.8}
-          >
-            <Text style={[styles.toggleBtnText, { color: !showMyMatches ? '#fff' : Colors.muted }]}>
-              📋 All Leads
-            </Text>
-          </TouchableOpacity>
+      {segment && onSegment ? (
+        <BuyNavPills segment={segment} onSegment={onSegment} matchCount={matchCount} />
+      ) : null}
+
+      <FreeLeadCard />
+
+      {showingFallback ? (
+        <View style={styles.errorBanner}>
+          <Text style={{ color: Colors.foreground, fontWeight: '700' }}>
+            {showMyMatches && hasPreferences
+              ? 'No matches right now. Here are other leads you can unlock.'
+              : 'Here are other leads you can unlock.'}
+          </Text>
         </View>
-      )}
+      ) : null}
 
       {/* ── Guest banner ───────────────────────────────────────────── */}
       {isGuest && (
@@ -608,6 +835,17 @@ export function LiveFeedScreen() {
           <Text style={styles.errorText}>{error}</Text>
         </View>
       )}
+
+      {confirmingPurchase ? (
+        <View style={styles.errorBanner}>
+          <Text style={{ color: Colors.foreground, fontWeight: '700' }}>Confirming your purchase…</Text>
+        </View>
+      ) : null}
+      {payRetryNote && !confirmingPurchase && !modalLead ? (
+        <View style={styles.errorBanner}>
+          <Text style={{ color: Colors.foreground, fontWeight: '700' }}>{payRetryNote}</Text>
+        </View>
+      ) : null}
 
       <FlatList
         ref={flatListRef}
@@ -645,7 +883,9 @@ export function LiveFeedScreen() {
           <View style={styles.emptyWrap}>
             <Text style={styles.emptyIcon}>{showMyMatches && hasPreferences ? '🎯' : '📭'}</Text>
             <Text style={styles.emptyTitle}>
-              {showMyMatches && hasPreferences ? 'No matches yet' : 'No live leads right now'}
+              {showingFallback
+                ? 'No other leads right now'
+                : showMyMatches && hasPreferences ? 'No matches yet' : 'No live leads right now'}
             </Text>
             <Text style={styles.emptyDesc}>
               {showMyMatches && hasPreferences
@@ -662,11 +902,36 @@ export function LiveFeedScreen() {
     <UnlockModal
       lead={modalLead}
       visible={modalLead !== null}
-      onCancel={() => setModalLead(null)}
+      walletCents={profile?.credits_cents ?? 0}
+      bonusTitle={bonusOffer ? (bonusOffer.title || 'Deposit and get a bonus') : null}
+      showCashApp={cashAppOk && leadPayMethods.includes('cashapp')}
+      showWalletPay={leadPayMethods.includes(Platform.OS === 'ios' ? 'applepay' : 'googlepay')}
+      showCardPay={leadPayMethods.includes('card')}
+      retryNote={payRetryNote}
+      onCancel={() => { setModalLead(null); setPayRetryNote(null); }}
       onConfirm={() => {
         const lead = modalLead!;
         setModalLead(null);
+        const ownedPurchaseId = purchaseIdForOwnedLead(lead.id);
+        if (ownedPurchaseId || ownedIds.has(lead.id)) {
+          void openOwnedLead(lead, ownedPurchaseId ?? null, true);
+          return;
+        }
         proceedUnlock(lead);
+      }}
+      onPayCard={(kind) => {
+        const lead = modalLead!;
+        setModalLead(null);
+        const ownedPurchaseId = purchaseIdForOwnedLead(lead.id);
+        if (ownedPurchaseId || ownedIds.has(lead.id)) {
+          void openOwnedLead(lead, ownedPurchaseId ?? null, true);
+          return;
+        }
+        tryCardPurchase(lead, kind);
+      }}
+      onDepositBonus={() => {
+        setModalLead(null);
+        navigation.navigate('Wallet');
       }}
     />
     </>

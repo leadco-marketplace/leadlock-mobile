@@ -1,8 +1,5 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, TouchableOpacity, Switch,
-  ActivityIndicator, Alert, TextInput,
-} from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Switch, ActivityIndicator, TextInput } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import {
   areasApi, categoriesApi, preferencesApi, profileApi, placesApi,
@@ -16,6 +13,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { Audio } from 'expo-av';
 import * as Sentry from '@sentry/react-native';
+import { nabbitAlert } from '@/components/NabbitModal';
 
 const DEFAULT_RADIUS = 25;
 
@@ -62,6 +60,9 @@ export function AlertsScreen() {
   const [deletingId,  setDeletingId]  = useState<string | null>(null);
   const [baseAddress, setBaseAddress] = useState<string>('');
   const [alertSound,  setAlertSound]  = useState<'default' | 'emergency' | 'ping'>('default');
+  const [notifySms,   setNotifySms]   = useState(false);
+  const [notifyEmail, setNotifyEmail] = useState(true);
+  const [notifyPush,  setNotifyPush]  = useState(true);
 
   // "New Alert" mini-form state (category picker only)
   const [showForm,    setShowForm]    = useState(false);
@@ -85,11 +86,16 @@ export function AlertsScreen() {
       setPrefs(fetchedPrefs);
       setBaseAddress(fetchedProfile.base_address ?? '');
       setAlertSound(fetchedProfile.alert_sound ?? 'default');
+      setNotifySms(fetchedProfile.notify_sms ?? true);
+      setNotifyEmail(fetchedProfile.notify_email ?? true);
+      setNotifyPush(fetchedProfile.notify_push ?? true);
+      setNotifyEmail(fetchedProfile.notify_email ?? true);
+      setNotifyPush(fetchedProfile.notify_push ?? true);
     } catch (e: any) {
       // Report to Sentry so a caught load failure (e.g. a broken API call) is
       // visible in the feed instead of only showing a popup and disappearing.
       Sentry.captureException(e, { tags: { screen: 'AlertsScreen', op: 'load' } });
-      Alert.alert('Error', e.message ?? 'Failed to load alerts');
+      nabbitAlert('Error', e.message ?? 'Failed to load alerts');
     } finally {
       setLoading(false);
     }
@@ -121,13 +127,13 @@ export function AlertsScreen() {
   // Navigate to AreaPickerScreen to create a new pref (category already chosen)
   function openNewPrefAreas() {
     if (!selCategory) {
-      Alert.alert('Choose a category', 'Pick a category first.');
+      nabbitAlert('Choose a category', 'Pick a category first.');
       return;
     }
     // Check if pref for this category already exists
     const existing = prefs.find(p => p.service_category === selCategory);
     if (existing) {
-      Alert.alert(
+      nabbitAlert(
         'Alert exists',
         `You already have an alert for "${selCategory}". Tap "Edit Areas" on the existing card to update it.`,
       );
@@ -146,7 +152,7 @@ export function AlertsScreen() {
   }
 
   async function handleDelete(id: string) {
-    Alert.alert('Remove Alert', 'Delete this lead alert?', [
+    nabbitAlert('Remove Alert', 'Delete this lead alert?', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete', style: 'destructive',
@@ -156,7 +162,7 @@ export function AlertsScreen() {
             await preferencesApi.delete(id);
             await load();
           } catch (e: any) {
-            Alert.alert('Error', e.message);
+            nabbitAlert('Error', e.message);
           } finally {
             setDeletingId(null);
           }
@@ -196,6 +202,16 @@ export function AlertsScreen() {
 
       {/* ── Alert sound (choose how new-lead pushes sound) ───────────── */}
       <AlertSoundSection value={alertSound} onChange={setAlertSound} />
+
+      <NotificationsSection
+        email={notifyEmail}
+        sms={notifySms}
+        push={notifyPush}
+        onEmail={setNotifyEmail}
+        onSms={setNotifySms}
+        onPush={setNotifyPush}
+        onSaved={refreshProfile}
+      />
 
       {/* ── Saved alerts ─────────────────────────────────────────────── */}
       <Text style={[styles.sectionLabel, { color: Colors.textSecondary }]}>Your Alerts</Text>
@@ -268,25 +284,12 @@ export function AlertsScreen() {
                 </View>
               )}
 
-              {/* Notification badges */}
-              <View style={styles.notifRow}>
-                {pref.notify_email
-                  ? <View style={styles.notifOn}><Text style={styles.notifOnText}>📧 Email on</Text></View>
-                  : <View style={[styles.notifOff, { backgroundColor: Colors.panel2 }]}><Text style={[styles.notifOffText, { color: Colors.muted }]}>📧 Email off</Text></View>
-                }
-                {pref.notify_push
-                  ? <View style={styles.notifOn}><Text style={styles.notifOnText}>📱 Push on</Text></View>
-                  : <View style={[styles.notifOff, { backgroundColor: Colors.panel2 }]}><Text style={[styles.notifOffText, { color: Colors.muted }]}>📱 Push off</Text></View>
-                }
-              </View>
-
-              {/* Edit button → navigates to AreaPickerScreen */}
               <TouchableOpacity
                 style={[styles.editBtn, { borderColor: Colors.accent }]}
                 onPress={() => openEditAreas(pref)}
                 activeOpacity={0.75}
               >
-                <Text style={[styles.editBtnText, { color: Colors.accent }]}>✏️  Edit Areas & Notifications</Text>
+                <Text style={[styles.editBtnText, { color: Colors.accent }]}>✏️  Edit Areas</Text>
               </TouchableOpacity>
             </View>
           );
@@ -369,6 +372,68 @@ export function AlertsScreen() {
 // NOTE: all colors are applied inline from Colors.* (theme mutates Colors —
 // never bake colors into module-level StyleSheet objects).
 
+// Global notification master switches. PATCH /api/profile persists
+// notify_email, notify_sms, and notify_push. Per-alert DB values are left alone.
+function NotificationsSection({
+  email, sms, push, onEmail, onSms, onPush, onSaved,
+}: {
+  email: boolean; sms: boolean; push: boolean;
+  onEmail: (v: boolean) => void; onSms: (v: boolean) => void; onPush: (v: boolean) => void;
+  onSaved: () => Promise<void>;
+}) {
+  useTheme();
+  const [saving, setSaving] = useState(false);
+
+  async function toggle(key: 'notify_email' | 'notify_sms' | 'notify_push', next: boolean, set: (v: boolean) => void, prev: boolean) {
+    set(next);
+    setSaving(true);
+    try {
+      await profileApi.update({ [key]: next });
+      await onSaved();
+    } catch (e: any) {
+      set(prev);
+      nabbitAlert('Could not save', e?.message ?? 'Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const rows: { key: 'notify_email' | 'notify_sms' | 'notify_push'; label: string; hint: string; value: boolean; set: (v: boolean) => void }[] = [
+    { key: 'notify_email', label: 'Email alerts', hint: 'Email when a matching lead goes live.', value: email, set: onEmail },
+    { key: 'notify_sms', label: 'SMS alerts', hint: 'Text the phone number on your account.', value: sms, set: onSms },
+    { key: 'notify_push', label: 'Push notifications', hint: 'Alert this phone when a matching lead goes live.', value: push, set: onPush },
+  ];
+
+  return (
+    <View style={{
+      backgroundColor: Colors.panel, borderRadius: Radius.lg, padding: Spacing.md,
+      marginBottom: Spacing.md, borderWidth: 1, borderColor: Colors.borderOrange, gap: Spacing.sm,
+      shadowColor: Colors.glowColor, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.45, shadowRadius: 14, elevation: 8,
+    }}>
+      <Text style={{ color: Colors.foreground, fontSize: FontSize.md, fontWeight: '800' }}>Notifications</Text>
+      <Text style={{ color: Colors.textSecondary, fontSize: FontSize.sm }}>
+        These switches control every alert. Per-alert channel values stay saved and are not changed here.
+      </Text>
+      {rows.map((row) => (
+        <View key={row.key} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.sm }}>
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: Colors.foreground, fontSize: FontSize.sm, fontWeight: '700' }}>{row.label}</Text>
+            <Text style={{ color: Colors.textSecondary, fontSize: FontSize.xs, marginTop: 2 }}>{row.hint}</Text>
+          </View>
+          <Switch
+            value={row.value}
+            onValueChange={(next) => toggle(row.key, next, row.set, row.value)}
+            disabled={saving}
+            trackColor={{ false: Colors.panel3, true: Colors.orange }}
+            thumbColor={Colors.foreground}
+            accessibilityLabel={row.label}
+          />
+        </View>
+      ))}
+    </View>
+  );
+}
+
 // ── Alert sound picker ──────────────────────────────────────────────────────
 function AlertSoundSection({ value, onChange }: {
   value: AlertSoundKey; onChange: (v: AlertSoundKey) => void;
@@ -397,7 +462,7 @@ function AlertSoundSection({ value, onChange }: {
       await profileApi.update({ alert_sound: key });
     } catch {
       onChange(prev);       // revert if the save fails
-      Alert.alert('Could not save', 'Please try again.');
+      nabbitAlert('Could not save', 'Please try again.');
     } finally {
       setSaving(null);
     }
@@ -486,7 +551,7 @@ function BusinessLocationSection({
       setEditing(false);
       setQuery('');
     } catch (e: any) {
-      Alert.alert('Error', e.message ?? 'Could not save your business location.');
+      nabbitAlert('Error', e.message ?? 'Could not save your business location.');
     } finally {
       setSaving(false);
     }
@@ -501,7 +566,7 @@ function BusinessLocationSection({
       setQuery('');
       setSuggestions([]);
     } catch (e: any) {
-      Alert.alert('Error', e.message ?? 'Could not remove your business location.');
+      nabbitAlert('Error', e.message ?? 'Could not remove your business location.');
     } finally {
       setSaving(false);
     }

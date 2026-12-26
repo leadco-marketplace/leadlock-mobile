@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, FlatList, ScrollView, StyleSheet, ActivityIndicator, Alert, TextInput } from 'react-native';
+import { View, Text, FlatList, ScrollView, StyleSheet, ActivityIndicator, TextInput } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { providerApi, reachApi, placesApi, ProviderLead, PlacePrediction } from '@/lib/api';
 import { ScreenShell } from '@/components/ScreenShell';
@@ -8,6 +8,8 @@ import { Input }   from '@/components/Input';
 import { TouchableOpacity } from 'react-native';
 import { Colors, FontSize, Spacing, Radius, Shadow } from '@/theme';
 import { useTheme } from '@/contexts/ThemeContext';
+import { SalesDonut, categorySalesFromLeads } from '@/components/SalesDonut';
+import { nabbitAlert } from '@/components/NabbitModal';
 
 function formatPrice(cents: number) { return `$${(cents / 100).toFixed(2)}`; }
 
@@ -438,7 +440,7 @@ export function MySubmissionsScreen({ navigation }: any) {
    *  edit sheet) or stand behind it (buyer told to try again). Either one
    *  stops the auto-reverse clock and starts the buyer's re-call window. */
   function handleRespondFlag(lead: ProviderLead) {
-    Alert.alert(
+    nabbitAlert(
       '🚩 Lead Flagged',
       `On the buyer's call, the customer indicated this may not be a real request${lead.trust_flag_reason ? ` (${String(lead.trust_flag_reason).replace(/_/g, ' ')})` : ''}.\n\nIf the phone number was mistyped, fix it now. If it's correct, the buyer will be asked to call again — that call decides: verified locks the sale, no call returns the lead to the marketplace.`,
       [
@@ -451,10 +453,10 @@ export function MySubmissionsScreen({ navigation }: any) {
               const win = res.recallMinutes != null
                 ? (res.recallMinutes < 90 ? `${res.recallMinutes} minutes` : `${Math.round(res.recallMinutes / 60)} hours`)
                 : 'their window';
-              Alert.alert('Response Sent', `The buyer was notified to call again within ${win}. A verified call locks this sale in.`);
+              nabbitAlert('Response Sent', `The buyer was notified to call again within ${win}. A verified call locks this sale in.`);
               load();
             } catch (e: any) {
-              Alert.alert('Error', e?.message ?? 'Failed to send response');
+              nabbitAlert('Error', e?.message ?? 'Failed to send response');
             }
           },
         },
@@ -467,20 +469,20 @@ export function MySubmissionsScreen({ navigation }: any) {
     try {
       const r = await providerApi.resubmit(lead.id);
       if (r.published) {
-        Alert.alert('✓ Fixed — your lead is live!', 'It passed review and is now in the marketplace.');
+        nabbitAlert('✓ Fixed — your lead is live!', 'It passed review and is now in the marketplace.');
         load();
       } else {
         const reasons = (r.aiReasons && r.aiReasons.length ? r.aiReasons : r.aiReason ? [r.aiReason] : ['Still flagged — adjust the details and try again.']);
-        Alert.alert('Still flagged', reasons.map((x, i) => `${i + 1}. ${x}`).join('\n'));
+        nabbitAlert('Still flagged', reasons.map((x, i) => `${i + 1}. ${x}`).join('\n'));
         setLeads(ls => ls.map(l => l.id === lead.id ? { ...l, flag_reasons: reasons } : l));
       }
     } catch (e: any) {
-      Alert.alert('Error', e?.message ?? 'Could not resubmit — please try again.');
+      nabbitAlert('Error', e?.message ?? 'Could not resubmit — please try again.');
     }
   }
 
   function handleDelete(lead: ProviderLead) {
-    Alert.alert(
+    nabbitAlert(
       'Delete Lead',
       `Delete your ${lead.service_category} lead in ${lead.city}? This cannot be undone.`,
       [
@@ -493,7 +495,7 @@ export function MySubmissionsScreen({ navigation }: any) {
               await providerApi.deleteLead(lead.id);
               setLeads(ls => ls.filter(l => l.id !== lead.id));
             } catch (e: any) {
-              Alert.alert('Error', e.message);
+              nabbitAlert('Error', e.message);
             }
           },
         },
@@ -549,6 +551,22 @@ export function MySubmissionsScreen({ navigation }: any) {
         {/* Lead list */}
         <FlatList
           data={leads}
+          ListHeaderComponent={
+            <View style={{ gap: Spacing.sm, marginBottom: Spacing.sm }}>
+              <SalesDonut
+                stats={categorySalesFromLeads(leads)}
+                totalCents={earnings}
+                soldCount={soldCount}
+              />
+              <TouchableOpacity
+                onPress={() => navigation.navigate('Payout')}
+                accessibilityRole="button"
+                accessibilityLabel="Payouts"
+              >
+                <Text style={{ color: Colors.orange, fontWeight: '700' }}>Payouts and withdraw →</Text>
+              </TouchableOpacity>
+            </View>
+          }
           keyExtractor={(l) => l.id}
           renderItem={({ item }) => (
             <SubmissionCard

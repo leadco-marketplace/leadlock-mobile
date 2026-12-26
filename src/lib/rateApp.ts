@@ -1,51 +1,66 @@
 /**
  * rateApp — "Rate This App" support.
  *
- *  • openAppStoreReview()  — manual "Rate This App" button. Jumps straight to the
- *    store's write-a-review page (App Store on iOS, Play Store on Android).
- *  • requestNativeReview() — the native in-app rating dialog (no app switch) when
- *    the OS allows it; falls back to the store page.
- *  • maybePromptForReview() — a gentle one-time soft-ask a few days into use:
- *    "Enjoying Nabbit? Rate us." → native review. Shown once, only after the app
- *    has been installed for PROMPT_AFTER_DAYS, and never on the very first launch.
+ *  • requestNativeReview() — Apple/Google in-app rating popup when the OS allows
+ *    it. TestFlight reports the native API as unavailable, so this falls back to
+ *    the live store page.
+ *  • openAppStoreReview() — opens the LIVE public listing over https. Never uses
+ *    the unpublished test App Store id, and never opens a bare itms-apps URL.
+ *  • maybePromptForReview() — a gentle one-time soft-ask a few days into use.
  */
-import { Platform, Linking, Alert } from 'react-native';
+import { Platform, Linking } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import Constants from 'expo-constants';
 import * as StoreReview from 'expo-store-review';
+import { nabbitAlert } from '@/components/NabbitModal';
 
-// LIVE store identities.
-const IOS_APP_ID = '6768565789';
-const ANDROID_PKG = 'com.leadco.marketplace';
+const LIVE_IOS_APP_ID = '6768565789';
+const LIVE_ANDROID_PACKAGE = 'com.leadco.marketplace';
 
 const FIRST_LAUNCH_KEY  = 'nb_first_launch_at';
 const RATE_PROMPTED_KEY = 'nb_rate_prompted_v1';
 const PROMPT_AFTER_DAYS = 3;
 
-function storeReviewUrls(): { deep: string; web: string } {
+function liveIosAppId(): string {
+  const configured = Constants.expoConfig?.extra?.iosAppStoreId;
+  return typeof configured === 'string' && configured === LIVE_IOS_APP_ID ? configured : LIVE_IOS_APP_ID;
+}
+
+function liveAndroidPackage(): string | null {
+  const configured = Constants.expoConfig?.extra?.androidPackage;
+  if (typeof configured === 'string' && configured.trim()) return configured.trim();
+  return LIVE_ANDROID_PACKAGE;
+}
+
+/** https listing only. The test App Store id is never used. */
+export function liveStoreReviewUrl(): string | null {
   if (Platform.OS === 'ios') {
-    return {
-      deep: `itms-apps://apps.apple.com/app/id${IOS_APP_ID}?action=write-review`,
-      web:  `https://apps.apple.com/app/id${IOS_APP_ID}?action=write-review`,
-    };
+    return `https://apps.apple.com/app/id${liveIosAppId()}?action=write-review`;
   }
-  return {
-    deep: `market://details?id=${ANDROID_PKG}`,
-    web:  `https://play.google.com/store/apps/details?id=${ANDROID_PKG}`,
-  };
+  if (Platform.OS === 'android') {
+    const pkg = liveAndroidPackage();
+    return pkg ? `https://play.google.com/store/apps/details?id=${pkg}` : null;
+  }
+  return null;
 }
 
-/** Manual button → open the store's review page directly. */
+export function canShowRateRow(): boolean {
+  return liveStoreReviewUrl() != null;
+}
+
+/** Open the live store listing in the browser / store app via https. */
 export async function openAppStoreReview(): Promise<void> {
-  const { deep, web } = storeReviewUrls();
+  const url = liveStoreReviewUrl();
+  if (!url) return;
   try {
-    const canDeep = await Linking.canOpenURL(deep);
-    await Linking.openURL(canDeep ? deep : web);
-  } catch {
-    try { await Linking.openURL(web); } catch { /* give up quietly */ }
-  }
+    await Linking.openURL(url);
+  } catch { /* give up quietly */ }
 }
 
-/** Native in-app review dialog when available, else the store page. */
+/**
+ * Native in-app review when the OS can show it. On TestFlight,
+ * StoreReview.isAvailableAsync() is false, so this opens the live listing.
+ */
 export async function requestNativeReview(): Promise<void> {
   try {
     if ((await StoreReview.isAvailableAsync()) && (await StoreReview.hasAction())) {
@@ -63,7 +78,6 @@ export async function maybePromptForReview(): Promise<void> {
 
     const first = await AsyncStorage.getItem(FIRST_LAUNCH_KEY);
     if (!first) {
-      // Start the clock on first launch; never prompt immediately.
       await AsyncStorage.setItem(FIRST_LAUNCH_KEY, String(Date.now()));
       return;
     }
@@ -71,7 +85,7 @@ export async function maybePromptForReview(): Promise<void> {
     const ageDays = (Date.now() - Number(first)) / 86_400_000;
     if (!isFinite(ageDays) || ageDays < PROMPT_AFTER_DAYS) return;
 
-    Alert.alert(
+    nabbitAlert(
       'Enjoying Nabbit?',
       'If the app has been helpful, a quick rating means a lot — and helps other pros find us.',
       [

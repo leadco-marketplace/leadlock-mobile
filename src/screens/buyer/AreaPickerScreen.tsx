@@ -1,14 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, TouchableOpacity, Switch,
-  ScrollView, ActivityIndicator, Alert, TextInput, Dimensions,
-} from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Switch, ScrollView, ActivityIndicator, TextInput, Dimensions } from 'react-native';
 import MapView, { Circle, Marker, Region } from 'react-native-maps';
 import { areasApi, placesApi, preferencesApi, PlacePrediction, ServiceArea } from '@/lib/api';
 import { ScreenShell } from '@/components/ScreenShell';
 import { Button } from '@/components/Button';
 import { Colors, FontSize, Spacing, Radius, Shadow } from '@/theme';
 import { useTheme } from '@/contexts/ThemeContext';
+import { nabbitAlert } from '@/components/NabbitModal';
 
 const SCREEN_WIDTH = Dimensions.get('window').width;
 const MAP_HEIGHT    = 340;
@@ -235,7 +233,7 @@ export function AreaPickerScreen({ route, navigation }: any) {
       setAreas(prev => prev.some(a => a.id === area.id) ? prev : [...prev, area]);
       setSelAreaIds(prev => prev.includes(area.id) ? prev : [...prev, area.id]);
     } catch (e: any) {
-      Alert.alert('Error', e.message ?? 'Could not add area');
+      nabbitAlert('Error', e.message ?? 'Could not add area');
     }
   }
 
@@ -269,7 +267,7 @@ export function AreaPickerScreen({ route, navigation }: any) {
   // ── Save ────────────────────────────────────────────────────────────────
   async function handleSave() {
     if (!selStateCodes.length && !selAreaIds.length) {
-      Alert.alert(
+      nabbitAlert(
         'No areas selected',
         'Pick at least one state or city area — or go back to remove this alert entirely.',
       );
@@ -282,8 +280,6 @@ export function AreaPickerScreen({ route, navigation }: any) {
         area_ids:     selAreaIds,
         state_codes:  selStateCodes,
         radius_miles: selAreaIds.length > 0 ? radius : DEFAULT_RADIUS,
-        notify_email: notifyEmail,
-        notify_push:  notifyPush,
       };
       if (prefId) {
         await preferencesApi.update(prefId, payload);
@@ -292,7 +288,7 @@ export function AreaPickerScreen({ route, navigation }: any) {
       }
       navigation.goBack();
     } catch (e: any) {
-      Alert.alert('Error', e.message ?? 'Could not save areas');
+      nabbitAlert('Error', e.message ?? 'Could not save areas');
       setSaving(false);
     }
   }
@@ -302,7 +298,7 @@ export function AreaPickerScreen({ route, navigation }: any) {
 
   // ── Render ───────────────────────────────────────────────────────────────
   return (
-    <ScreenShell scrollable>
+    <ScreenShell scrollable hideBack>
       {/* ── Back button ─────────────────────────────────────────────────── */}
       <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backRow} activeOpacity={0.7}>
         <Text style={styles.backArrow}>←</Text>
@@ -651,29 +647,6 @@ export function AreaPickerScreen({ route, navigation }: any) {
           )}
         </View>
       )}
-
-      {/* ── Notification toggles ─────────────────────────────────────────── */}
-      <View style={[styles.notifSection, { shadowColor: Colors.glowColor }]}>
-        <Text style={styles.sectionLabel}>Notifications</Text>
-        <View style={styles.toggleRow}>
-          <Text style={styles.toggleLabel}>📧  Email alerts</Text>
-          <Switch
-            value={notifyEmail}
-            onValueChange={setNotifyEmail}
-            trackColor={{ false: Colors.panel2, true: Colors.orange }}
-            thumbColor={Colors.foreground}
-          />
-        </View>
-        <View style={styles.toggleRow}>
-          <Text style={styles.toggleLabel}>📱  Push notifications</Text>
-          <Switch
-            value={notifyPush}
-            onValueChange={setNotifyPush}
-            trackColor={{ false: Colors.panel2, true: Colors.orange }}
-            thumbColor={Colors.foreground}
-          />
-        </View>
-      </View>
 
       {/* ── Save ─────────────────────────────────────────────────────────── */}
       <View style={styles.saveRow}>

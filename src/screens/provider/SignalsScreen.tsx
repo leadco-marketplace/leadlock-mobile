@@ -1,13 +1,11 @@
 import React, { useCallback, useState } from 'react';
-import {
-  View, Text, FlatList, StyleSheet, TouchableOpacity,
-  ActivityIndicator, Alert,
-} from 'react-native';
+import { View, Text, FlatList, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { signalsApi, LeadSignal } from '@/lib/api';
 import { ScreenShell } from '@/components/ScreenShell';
 import { Colors, FontSize, Spacing, Radius, Shadow } from '@/theme';
 import { useTheme } from '@/contexts/ThemeContext';
+import { nabbitAlert } from '@/components/NabbitModal';
 
 // ── Labels ──────────────────────────────────────────────────────────────────
 
@@ -75,7 +73,7 @@ function SignalCard({ signal, onRespond }: SignalCardProps) {
     try {
       await onRespond(signal.id, responseKey);
     } catch (e: any) {
-      Alert.alert('Error', e.message ?? 'Could not submit response. Try again.');
+      nabbitAlert('Error', e.message ?? 'Could not submit response. Try again.');
     } finally {
       setResponding(false);
     }

@@ -1,20 +1,24 @@
 import React, { useEffect, useState } from 'react';
-import {
-  View, Text, StyleSheet, ActivityIndicator,
-  TouchableOpacity, ScrollView, Modal, Pressable,
-} from 'react-native';
+import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity, ScrollView, Modal, Pressable, TextInput } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
-import { leadsApi, rateApi, reportsApi, PurchasedLead, RatingThumb, CallLogEntry, ReportReason, THUMBS_UP_REASONS, THUMBS_DOWN_REASONS } from '@/lib/api';
+import { leadsApi, rateApi, PurchasedLead, RatingThumb, CallLogEntry, THUMBS_UP_REASONS, THUMBS_DOWN_REASONS } from '@/lib/api';
+import { buyerApi } from '@/api/buyer';
 import { ReachChat } from '@/components/ReachChat';
 import { friendlyError } from '@/lib/friendlyError';
 import { ScreenShell } from '@/components/ScreenShell';
 import { Colors, FontSize, Spacing, Radius, Shadow } from '@/theme';
 import { useTheme } from '@/contexts/ThemeContext';
+import { useAuth } from '@/contexts/AuthContext';
 import Constants from 'expo-constants';
 import { Audio } from 'expo-av';
 import { supabase } from '@/lib/supabase';
-import { Linking, Alert } from 'react-native';
+import { Linking } from 'react-native';
+import { nabbitAlert } from '@/components/NabbitModal';
+import { reportClientEvent } from '@/lib/clientEvents';
+import { JobResultCard } from '@/components/JobResultCard';
+import { isFreeLeadPurchase } from '@/lib/freeLead';
+import { ReportProblemLink } from '@/components/ReportProblemSheet';
 
 const BASE = (Constants.expoConfig?.extra?.apiBaseUrl as string) ?? 'https://www.nabbitmarketplace.com';
 
@@ -48,6 +52,30 @@ interface PinData {
   pin: string;
   expiresAt: string;
   pinId: string;
+  /** Server flag. true = call the pool number from the profile phone, no extension. */
+  pinFree?: boolean;
+  /** Server flag. true with callCode = hybrid calling. */
+  hybrid?: boolean;
+  /** 4-digit code for a call that is not from a registered phone. */
+  callCode?: string | null;
+  expired?: boolean;
+  message?: string | null;
+}
+
+function maskPhone(phone: string): string {
+  const d = phone.replace(/\D/g, '');
+  const last4 = d.slice(-4) || '••••';
+  return `(xxx) xxx-${last4}`;
+}
+
+function isPinFree(data: PinData | null): boolean {
+  return data?.pinFree === true;
+}
+
+function hybridCode(data: PinData | null): string | null {
+  if (data?.hybrid !== true) return null;
+  const code = String(data.callCode ?? '').trim();
+  return code ? code : null;
 }
 
 async function authHeaders(): Promise<Record<string, string>> {
@@ -60,9 +88,13 @@ async function authHeaders(): Promise<Record<string, string>> {
 
 function CallPanel({ purchaseId, hasAlt }: { purchaseId: string; hasAlt?: boolean }) {
   useTheme(); // re-render on theme change so inline Colors.* picks up new values
+  const { profile } = useAuth();
+  const navigation = useNavigation<any>();
   const [pinData, setPinData] = useState<PinData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error,   setError]   = useState<string | null>(null);
+  const [expiredMessage, setExpiredMessage] = useState<string | null>(null);
+  const [phoneIssue, setPhoneIssue] = useState<string | null>(null);
   const [which,   setWhich]   = useState<'primary' | 'alt'>('primary');
   const [sheetOpen, setSheetOpen] = useState(false);
   const [copied,    setCopied]    = useState(false);
@@ -73,6 +105,8 @@ function CallPanel({ purchaseId, hasAlt }: { purchaseId: string; hasAlt?: boolea
   async function fetchPin(forceNew = false, target: 'primary' | 'alt' = which) {
     setLoading(true);
     setError(null);
+    setExpiredMessage(null);
+    setPhoneIssue(null);
     try {
       const headers = await authHeaders();
       const res  = await fetch(`${BASE}/api/call/prepare`, {
@@ -80,10 +114,34 @@ function CallPanel({ purchaseId, hasAlt }: { purchaseId: string; hasAlt?: boolea
         body: JSON.stringify({ purchaseId, forceNew, which: target }),
       });
       const body = await res.json();
-      if (!res.ok) throw new Error(body.error ?? 'Failed to load extension');
-      setPinData(body as PinData);
+      if (!res.ok) {
+        const { noteAccountHoldResponse } = await import('@/lib/accountHold');
+        noteAccountHoldResponse(res.status, typeof body?.error === 'string' ? body.error : null);
+        const code = typeof body?.error === 'string' ? body.error : `http_${res.status}`;
+        const serverText = body?.message ?? body?.detail ?? null;
+        if (code === 'assignment_expired' || code === 'expired' || code === 'lead_expired' || body?.expired) {
+          setExpiredMessage(serverText || 'This lead’s calling window has ended.');
+          return;
+        }
+        if (code === 'phone_unverified' || code === 'phone_not_verified' || code === 'no_buyer_phone') {
+          setPhoneIssue(serverText || 'Add and verify the phone number on your account before calling.');
+          return;
+        }
+        const err = new Error(serverText || code || 'Failed to load call number') as Error & { code?: string };
+        err.code = code;
+        throw err;
+      }
+      const data = body as PinData;
+      const expiredAt = data.expiresAt ? Date.parse(data.expiresAt) : NaN;
+      if (data.expired || (!Number.isNaN(expiredAt) && expiredAt < Date.now())) {
+        setExpiredMessage(data.message || 'This lead’s calling window has ended.');
+        setPinData(null);
+        return;
+      }
+      setPinData(data);
     } catch (e: any) {
-      setError(e.message ?? 'Could not load call extension');
+      reportClientEvent({ errorCode: e?.code || e?.message || 'call_prepare_failed', step: 'call_prepare', screen: 'LeadDetail' });
+      setError(e.message ?? 'Could not load call number');
     } finally {
       setLoading(false);
     }
@@ -95,7 +153,7 @@ function CallPanel({ purchaseId, hasAlt }: { purchaseId: string; hasAlt?: boolea
     return (
       <View style={[callStyles.box, { backgroundColor: Colors.panel2 }]}>
         <ActivityIndicator color={Colors.accent} size="small" />
-        <Text style={[callStyles.loadingText, { color: Colors.muted }]}>Loading your extension…</Text>
+        <Text style={[callStyles.loadingText, { color: Colors.muted }]}>Loading your call number…</Text>
       </View>
     );
   }
@@ -126,7 +184,139 @@ function CallPanel({ purchaseId, hasAlt }: { purchaseId: string; hasAlt?: boolea
     );
   }
 
+  if (expiredMessage) {
+    return (
+      <View style={[callStyles.box, { backgroundColor: Colors.panel2 }]}>
+        <Text style={[callStyles.sectionLabel, { color: Colors.warn ?? '#b45309' }]}>📞  Calling window ended</Text>
+        <Text style={[callStyles.hint, { color: Colors.muted }]}>{expiredMessage}</Text>
+      </View>
+    );
+  }
+
   if (!pinData) return null;
+
+  const pinFree = isPinFree(pinData);
+  const callCode = hybridCode(pinData);
+  const buyerPhone = profile?.phone?.trim() || '';
+  const phoneUnverified = profile?.phone_verified === false || profile?.phoneVerified === false;
+
+  if (callCode) {
+    return (
+      <View style={[callStyles.box, { backgroundColor: Colors.panel2 }]}>
+        <Text style={[callStyles.sectionLabel, { color: Colors.accent }]}>📞  CALL CUSTOMER</Text>
+        {hasAlt && (
+          <View style={{ flexDirection: 'row', gap: 6, marginBottom: 10 }}>
+            {(['primary', 'alt'] as const).map(w => (
+              <TouchableOpacity
+                key={w}
+                onPress={() => { if (w !== which) setWhich(w); }}
+                style={{
+                  paddingVertical: 6, paddingHorizontal: 12, borderRadius: 8,
+                  backgroundColor: which === w ? Colors.accent : 'transparent',
+                  borderWidth: 1, borderColor: which === w ? Colors.accent : Colors.border,
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '700', color: which === w ? '#fff' : Colors.muted }}>
+                  {w === 'primary' ? 'Primary' : 'Alternate'}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+        <Text style={[callStyles.pinLabel, { color: Colors.muted }]}>NUMBER TO CALL</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, alignSelf: 'stretch' }}>
+          <Text style={[callStyles.dialInLarge, { color: Colors.foreground, flex: 1 }]}>{formatPhone(pinData.dialIn)}</Text>
+          <TouchableOpacity
+            onPress={async () => {
+              await Clipboard.setStringAsync(pinData.dialIn).catch(() => {});
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1400);
+            }}
+            style={callStyles.copyBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Copy number"
+          >
+            <Text style={callStyles.copyBtnText}>{copied ? 'Copied' : 'Copy'}</Text>
+          </TouchableOpacity>
+        </View>
+        <TouchableOpacity
+          style={callStyles.callBtn}
+          onPress={() => { Linking.openURL(`tel:${pinData.dialIn}`).catch(() => {}); }}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel="Call Customer Now"
+        >
+          <Text style={callStyles.callBtnText}>📞  Call Customer Now</Text>
+        </TouchableOpacity>
+        <Text style={callStyles.callHelpPrimary}>
+          ✓  Calling from your <Text style={callStyles.callHelpStrong}>registered phone</Text>? You'll <Text style={callStyles.callHelpStrong}>connect directly</Text>.
+        </Text>
+        <Text style={callStyles.callHelpSecondary}>
+          Calling from another number? Enter this code when asked.
+        </Text>
+        <View style={callStyles.codePill} accessibilityLabel={`Call code ${callCode}`}>
+          <Text style={callStyles.codeText}>{callCode}</Text>
+        </View>
+      </View>
+    );
+  }
+
+  if (pinFree && (!buyerPhone || phoneUnverified || phoneIssue)) {
+    return (
+      <View style={[callStyles.box, { backgroundColor: Colors.panel2 }]}>
+        <Text style={[callStyles.sectionLabel, { color: Colors.warn ?? '#b45309' }]}>📞  Verify your phone</Text>
+        <Text style={[callStyles.hint, { color: Colors.muted }]}>
+          {phoneIssue || (!buyerPhone
+            ? 'Add and verify the phone number on your account so we can connect your call.'
+            : 'Verify the phone number on your account so we can connect your call.')}
+        </Text>
+        <TouchableOpacity onPress={() => navigation.navigate('MainTabs', { screen: 'Account' })} style={callStyles.retryBtn}>
+          <Text style={callStyles.retryText}>Add or verify phone</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  if (pinFree) {
+    return (
+      <View style={[callStyles.box, { backgroundColor: Colors.panel2 }]}>
+        <Text style={[callStyles.sectionLabel, { color: Colors.accent }]}>📞  CALL CUSTOMER</Text>
+        {hasAlt && (
+          <View style={{ flexDirection: 'row', gap: 6, marginBottom: 10 }}>
+            {(['primary', 'alt'] as const).map(w => (
+              <TouchableOpacity
+                key={w}
+                onPress={() => { if (w !== which) setWhich(w); }}
+                style={{
+                  paddingVertical: 6, paddingHorizontal: 12, borderRadius: 8,
+                  backgroundColor: which === w ? Colors.accent : 'transparent',
+                  borderWidth: 1, borderColor: which === w ? Colors.accent : Colors.border,
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '700', color: which === w ? '#fff' : Colors.muted }}>
+                  {w === 'primary' ? 'Primary' : 'Alternate'}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+        <Text style={[callStyles.pinLabel, { color: Colors.muted }]}>NUMBER TO CALL</Text>
+        <Text style={[callStyles.dialIn, { color: Colors.foreground }]}>{formatPhone(pinData.dialIn)}</Text>
+        <TouchableOpacity
+          style={callStyles.callBtn}
+          onPress={() => { Linking.openURL(`tel:${pinData.dialIn}`).catch(() => {}); }}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel="Call Customer Now"
+        >
+          <Text style={callStyles.callBtnText}>📞  Call Customer Now</Text>
+        </TouchableOpacity>
+        <Text style={[callStyles.hint, { color: Colors.muted }]}>
+          Call from your registered phone {maskPhone(buyerPhone)} so we can connect you.
+        </Text>
+      </View>
+    );
+  }
 
   return (
     <View style={[callStyles.box, { backgroundColor: Colors.panel2 }]}>
@@ -273,10 +463,13 @@ const callStyles = StyleSheet.create({
     backgroundColor: Colors.panel2,
     borderRadius: Radius.lg,
     padding: Spacing.md,
+    paddingBottom: Spacing.lg,
     borderWidth: 1,
     borderColor: 'rgba(129,140,248,0.30)',
     gap: Spacing.sm,
     alignItems: 'flex-start',
+    alignSelf: 'stretch',
+    overflow: 'visible',
   },
   sectionLabel: {
     fontSize: FontSize.sm,
@@ -305,6 +498,20 @@ const callStyles = StyleSheet.create({
     color: Colors.foreground,
     fontVariant: ['tabular-nums'],
   },
+  dialInLarge: {
+    fontSize: FontSize.xl,
+    fontWeight: '800',
+    color: Colors.foreground,
+    fontVariant: ['tabular-nums'],
+  },
+  copyBtn: {
+    borderWidth: 1,
+    borderColor: Colors.accent,
+    borderRadius: Radius.md,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+  },
+  copyBtnText: { color: Colors.accent, fontWeight: '800', fontSize: FontSize.sm },
   pin: {
     fontSize: FontSize.xxl,
     fontWeight: '700',
@@ -321,7 +528,44 @@ const callStyles = StyleSheet.create({
     alignItems: 'center',
   },
   callBtnText: { fontSize: FontSize.base, fontWeight: '700', color: '#fff' },
-  hint: { fontSize: FontSize.xs, color: Colors.muted, lineHeight: 17 },
+  hint: { fontSize: FontSize.sm, color: Colors.muted, lineHeight: 20 },
+  hintFull: { alignSelf: 'stretch' },
+  callHelpPrimary: {
+    alignSelf: 'stretch',
+    color: '#FFFFFF',
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: '600',
+  },
+  callHelpStrong: {
+    color: '#FFFFFF',
+    fontWeight: '800',
+  },
+  callHelpSecondary: {
+    alignSelf: 'stretch',
+    color: '#FFFFFF',
+    fontSize: 15,
+    lineHeight: 21,
+    fontWeight: '600',
+  },
+  codePill: {
+    alignSelf: 'stretch',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: Spacing.md,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: Colors.accent,
+    backgroundColor: 'rgba(59,130,246,0.14)',
+  },
+  codeText: {
+    color: Colors.accent,
+    fontSize: FontSize.xl,
+    fontWeight: '800',
+    letterSpacing: 6,
+    fontVariant: ['tabular-nums'],
+  },
   refreshBtn: {
     alignSelf: 'stretch',
     alignItems: 'center',
@@ -469,93 +713,87 @@ function RatingPanel({ leadId }: { leadId: string }) {
   );
 }
 
-// ── Report a lead ─────────────────────────────────────────────────────────────
-// A report is NOT a dispute: it moves no money. It flags a bad lead (fake /
-// inactive / suspicious) for platform review — the only channel on a final
-// (verified) sale. See POST /api/lead-reports.
-const REPORT_REASONS: { code: ReportReason; label: string }[] = [
-  { code: 'fake',       label: 'Fake — not a real request' },
-  { code: 'inactive',   label: 'Customer went cold after confirming' },
-  { code: 'suspicious', label: 'Suspicious — something feels off' },
-];
+function DisputePanel({ leadId, purchaseId }: { leadId: string; purchaseId: string }) {
+  useTheme();
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
 
-function ReportPanel({ leadId, purchaseId }: { leadId: string; purchaseId: string }) {
-  useTheme(); // re-render on theme change so inline Colors.* picks up new values
-  const [open,       setOpen]       = useState(false);
-  const [reason,     setReason]     = useState<ReportReason | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitted,  setSubmitted]  = useState(false);
-  const [error,      setError]      = useState<string | null>(null);
-
-  async function submitReport() {
-    if (!reason) return;
-    setSubmitting(true);
-    setError(null);
+  async function submit() {
+    setBusy(true);
     try {
-      await reportsApi.report({ leadId, purchaseId, reason });
-      setSubmitted(true);
+      await buyerApi.dispute({ leadId, purchaseId, reasonCode: 'quality', note });
+      setDone(true);
     } catch (e: any) {
-      if (e.message === 'already_reported') setSubmitted(true);
-      else setError(e.message ?? 'Could not submit report. Try again.');
+      nabbitAlert('Could not open dispute', e?.message ?? 'Please try again.');
     } finally {
-      setSubmitting(false);
+      setBusy(false);
     }
   }
 
-  if (submitted) {
-    return (
-      <View style={[reportStyles.box, { backgroundColor: Colors.panel, shadowColor: Colors.glowColor }]}>
-        <Text style={[reportStyles.title, { color: Colors.foreground }]}>🚩  Lead Reported</Text>
-        <Text style={[reportStyles.submitted, { color: Colors.accent }]}>Thanks — our team will review it.</Text>
-      </View>
-    );
-  }
+  return (
+    <View style={[reportStyles.box, { backgroundColor: Colors.panel, shadowColor: Colors.glowColor }]}>
+      <TouchableOpacity onPress={() => setOpen(!open)} accessibilityRole="button" accessibilityLabel="Dispute this lead">
+        <Text style={[reportStyles.title, { color: Colors.foreground }]}>Dispute this lead</Text>
+      </TouchableOpacity>
+      {done ? (
+        <Text style={{ color: Colors.good }}>Dispute submitted. We will review the call and lead details.</Text>
+      ) : open ? (
+        <>
+          <TextInput
+            value={note}
+            onChangeText={setNote}
+            placeholder="What went wrong?"
+            placeholderTextColor={Colors.placeholder}
+            style={{ borderWidth: 1, borderColor: Colors.border2, borderRadius: Radius.md, padding: Spacing.sm, color: Colors.foreground, marginTop: Spacing.sm }}
+          />
+          <TouchableOpacity onPress={submit} disabled={busy} style={[reportStyles.submitBtn, { marginTop: Spacing.sm }]}>
+            <Text style={reportStyles.submitBtnText}>{busy ? 'Submitting…' : 'Submit dispute'}</Text>
+          </TouchableOpacity>
+        </>
+      ) : (
+        <Text style={{ color: Colors.muted, fontSize: FontSize.xs, marginTop: 4 }}>Use this if the customer was unreachable or the lead was not as described.</Text>
+      )}
+    </View>
+  );
+}
+
+function ReleaseNoAnswerPanel({ leadId }: { leadId: string }) {
+  useTheme();
+  const [status, setStatus] = useState<{ enabled: boolean; eligible?: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    buyerApi.releaseNoAnswerStatus(leadId).then(setStatus).catch(() => setStatus(null));
+  }, [leadId]);
+
+  if (!status?.enabled || !status.eligible) return null;
 
   return (
-    <View style={[reportStyles.box, { backgroundColor: Colors.panel }]}>
-      <Text style={[reportStyles.title, { color: Colors.foreground }]}>Report This Lead</Text>
-      <Text style={[reportStyles.subtitle, { color: Colors.muted }]}>
-        Fake, inactive, or suspicious? Reporting doesn&apos;t refund — it flags the provider for review.
+    <View style={[reportStyles.box, { backgroundColor: Colors.panel, shadowColor: Colors.glowColor }]}>
+      <Text style={[reportStyles.title, { color: Colors.foreground }]}>Customer never answered</Text>
+      <Text style={{ color: Colors.muted, fontSize: FontSize.xs, marginTop: 4 }}>
+        After repeated unanswered calls, you can release this lead back to the seller.
       </Text>
-
-      {!open ? (
-        <TouchableOpacity
-          style={[reportStyles.openBtn, { borderColor: Colors.border }]}
-          onPress={() => setOpen(true)}
-          activeOpacity={0.8}
-        >
-          <Text style={[reportStyles.openBtnText, { color: Colors.muted }]}>Report lead</Text>
-        </TouchableOpacity>
-      ) : (
-        <>
-          {REPORT_REASONS.map((r) => (
-            <TouchableOpacity
-              key={r.code}
-              style={[reportStyles.reasonRow, { borderColor: Colors.border, backgroundColor: Colors.panel2 }, reason === r.code && reportStyles.reasonRowActive]}
-              onPress={() => setReason(r.code)}
-              activeOpacity={0.75}
-            >
-              <View style={[reportStyles.radioCircle, { borderColor: Colors.border }, reason === r.code && reportStyles.radioCircleActive]} />
-              <Text style={[reportStyles.reasonLabel, { color: Colors.muted }, reason === r.code && { color: Colors.foreground, fontWeight: '600' }]}>
-                {r.label}
-              </Text>
-            </TouchableOpacity>
-          ))}
-
-          {error && <FriendlyErrorNote code={error} />}
-
-          {reason && (
-            <TouchableOpacity
-              style={[reportStyles.submitBtn, submitting && { opacity: 0.6 }]}
-              onPress={submitReport}
-              disabled={submitting}
-              activeOpacity={0.8}
-            >
-              <Text style={reportStyles.submitBtnText}>{submitting ? 'Submitting…' : 'Submit Report'}</Text>
-            </TouchableOpacity>
-          )}
-        </>
-      )}
+      <TouchableOpacity
+        disabled={busy}
+        onPress={async () => {
+          setBusy(true);
+          try {
+            await buyerApi.releaseNoAnswer(leadId);
+            nabbitAlert('Lead released', 'The seller has a short window to fix the contact. If they cannot, the sale is reversed.');
+            setStatus({ enabled: true, eligible: false });
+          } catch (e: any) {
+            nabbitAlert('Could not release lead', e?.message ?? 'Please try again.');
+          } finally {
+            setBusy(false);
+          }
+        }}
+        style={[reportStyles.submitBtn, { marginTop: Spacing.sm }]}
+      >
+        <Text style={reportStyles.submitBtnText}>{busy ? 'Releasing…' : 'Release unreachable lead'}</Text>
+      </TouchableOpacity>
     </View>
   );
 }
@@ -761,7 +999,7 @@ function CallHistory({ purchaseId }: { purchaseId: string }) {
         }
       });
     } catch {
-      Alert.alert('Playback Error', 'Could not play the recording. Try again.');
+      nabbitAlert('Playback Error', 'Could not play the recording. Try again.');
     } finally {
       setLoadingId(null);
     }
@@ -954,9 +1192,8 @@ export function LeadDetailScreen() {
       // We schedule this after the current action completes so navigation
       // state is consistent.
       setTimeout(() => {
-        navigation.navigate('BuyerTabs' as never, {
-          screen: 'MyLeads',
-          params: { awaitPurchaseId: purchaseId },
+        navigation.navigate('MainTabs' as never, {
+          screen: 'Buy',
         } as never);
       }, 50);
     });
@@ -989,7 +1226,7 @@ export function LeadDetailScreen() {
           </TouchableOpacity>
           <TouchableOpacity
             onPress={() => isNotFound
-              ? navigation.navigate('LiveFeed' as never)
+              ? navigation.navigate('MainTabs' as never, { screen: 'Buy' } as never)
               : navigation.goBack()
             }
             style={styles.backBtn}
@@ -1006,7 +1243,7 @@ export function LeadDetailScreen() {
   // Job details now come pre-labeled from the server (lead.job_details) + vehicle;
   // internal metadata is filtered server-side, so no client-side key filtering here.
 
-  const price = lead.buyer_price_cents || Math.round(lead.price_cents * 1.15);
+  const price = lead.buyer_price_cents ?? Math.round(lead.price_cents * 1.15);
 
   // When this screen was opened after a fresh purchase (purchaseId is set),
   // pressing back should navigate explicitly to the My Leads tab rather than
@@ -1017,17 +1254,14 @@ export function LeadDetailScreen() {
   // that retries every 500 ms until the specific purchase row is visible.
   function handleBack() {
     if (purchaseId) {
-      navigation.navigate('BuyerTabs', {
-        screen: 'MyLeads',
-        params: { awaitPurchaseId: purchaseId },
-      });
+      navigation.navigate('MainTabs', { screen: 'Buy' });
     } else {
       navigation.goBack();
     }
   }
 
   return (
-    <ScreenShell scrollable={false}>
+    <ScreenShell scrollable={false} hideBack>
       {/* ── Back button ─────────────────────────────────── */}
       <TouchableOpacity onPress={handleBack} style={styles.backRow} activeOpacity={0.7}>
         <Text style={styles.backArrow}>←</Text>
@@ -1071,8 +1305,14 @@ export function LeadDetailScreen() {
               ) : null}
             </View>
             <View style={styles.priceBadge}>
-              <Text style={[styles.priceLabel, { color: Colors.muted }]}>PAID</Text>
-              <Text style={[styles.priceValue, { color: Colors.foreground }]}>{formatPrice(price)}</Text>
+              {isFreeLeadPurchase(lead) ? (
+                <Text style={[styles.priceValue, { color: Colors.good }]}>Free lead</Text>
+              ) : (
+                <>
+                  <Text style={[styles.priceLabel, { color: Colors.muted }]}>PAID</Text>
+                  <Text style={[styles.priceValue, { color: Colors.foreground }]}>{formatPrice(price)}</Text>
+                </>
+              )}
             </View>
           </View>
 
@@ -1293,11 +1533,27 @@ export function LeadDetailScreen() {
           </View>
         )}
 
-        {/* ── Rate this lead ───────────────────────────── */}
-        <RatingPanel leadId={lead.id} />
+        {/* ── Job result + provider rating ─────────────── */}
+        <JobResultCard
+          purchaseId={lead.purchase_id}
+          paidCents={price}
+          isFreeLead={isFreeLeadPurchase(lead)}
+          initialOutcome={lead.job_outcome}
+          initialRevenueCents={lead.job_revenue_cents}
+        />
 
-        {/* ── Report this lead ─────────────────────────── */}
-        <ReportPanel leadId={lead.id} purchaseId={lead.purchase_id} />
+        {/* ── Report a problem ─────────────────────────── */}
+        <ReportProblemLink
+          purchaseId={lead.purchase_id}
+          purchasedAt={lead.purchased_at}
+          reportStatus={lead.report_status}
+          reportReason={lead.report_reason}
+        />
+
+        {lead.trust_status !== 'verified' && (
+          <DisputePanel leadId={lead.id} purchaseId={lead.purchase_id} />
+        )}
+        <ReleaseNoAnswerPanel leadId={lead.id} />
       </ScrollView>
 
       {/* ── Final-sale pop-up (fresh purchase only) ──────── */}

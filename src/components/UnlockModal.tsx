@@ -1,16 +1,25 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Modal, View, Text, TouchableOpacity, StyleSheet, ScrollView,
 } from 'react-native';
 import { Colors, FontSize, Spacing, Radius } from '@/theme';
 import { Lead } from '@/lib/api';
 import { useTheme } from '@/contexts/ThemeContext';
+import { PaymentButtons } from '@/components/PaymentButtons';
 
 interface UnlockModalProps {
   lead: Lead | null;
   visible: boolean;
   onCancel: () => void;
   onConfirm: () => void;
+  walletCents?: number;
+  bonusTitle?: string | null;
+  onPayCard?: (kind: 'wallet' | 'card' | 'cashapp') => void;
+  showCashApp?: boolean;
+  showWalletPay?: boolean;
+  showCardPay?: boolean;
+  retryNote?: string | null;
+  onDepositBonus?: () => void;
 }
 
 function fmt(cents: number) {
@@ -26,12 +35,22 @@ function onBoard(dateStr: string | null | undefined) {
   return h < 48 ? `${h}h` : `${Math.floor(h / 24)}d`;
 }
 
-export function UnlockModal({ lead, visible, onCancel, onConfirm }: UnlockModalProps) {
+export function UnlockModal({
+  lead, visible, onCancel, onConfirm, walletCents = 0, bonusTitle, onPayCard, onDepositBonus, showCashApp = true,
+  showWalletPay = true, showCardPay = true, retryNote,
+}: UnlockModalProps) {
   const [accepted, setAccepted] = useState(false);
   const [ackedStale, setAckedStale] = useState(false);
   const { mode } = useTheme(); // re-render on theme change
   // Vehicle tag: brand orange in dark mode, near-black in light modes.
   const vehicleColor = mode === 'dark' ? '#f97316' : '#111827';
+
+  useEffect(() => {
+    if (visible && retryNote) {
+      setAccepted(true);
+      setAckedStale(true);
+    }
+  }, [visible, retryNote]);
 
   if (!lead) return null;
 
@@ -46,11 +65,20 @@ export function UnlockModal({ lead, visible, onCancel, onConfirm }: UnlockModalP
   const requiresAck    = !!lead.requires_ack;
   const ageLabel       = onBoard(lead.published_at ?? lead.created_at);
 
+  const walletCovers = isFree || walletCents >= total;
+
   function handleConfirm() {
     if (!accepted || (requiresAck && !ackedStale)) return;
     setAccepted(false);
     setAckedStale(false);
     onConfirm();
+  }
+
+  function handleCard() {
+    if (!accepted || (requiresAck && !ackedStale) || !onPayCard) return;
+    setAccepted(false);
+    setAckedStale(false);
+    onPayCard('card');
   }
 
   function handleCancel() {
@@ -200,25 +228,68 @@ export function UnlockModal({ lead, visible, onCancel, onConfirm }: UnlockModalP
             </Text>
           </TouchableOpacity>
 
+          {walletCovers && !isFree ? (
+            <Text style={{ color: Colors.good, fontSize: FontSize.xs, fontWeight: '700' }}>
+              Wallet balance covers this lead — pay instantly from your balance.
+            </Text>
+          ) : null}
+
+          {!walletCovers && bonusTitle && onDepositBonus ? (
+            <TouchableOpacity onPress={onDepositBonus} accessibilityRole="button" accessibilityLabel="Deposit and get a bonus">
+              <Text style={{ color: Colors.orange, fontSize: FontSize.sm, fontWeight: '700' }}>{bonusTitle}</Text>
+            </TouchableOpacity>
+          ) : null}
+
           {/* ── Buttons ─────────────────────────────────────── */}
           <View style={styles.btnRow}>
             <TouchableOpacity
               style={[styles.cancelBtn, { borderColor: Colors.border }]}
               onPress={handleCancel}
               activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel unlock"
             >
               <Text style={[styles.cancelText, { color: Colors.textSecondary }]}>Cancel</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity
-              style={[styles.payBtn, (!accepted || (requiresAck && !ackedStale)) && styles.payBtnDisabled]}
-              onPress={handleConfirm}
-              disabled={!accepted || (requiresAck && !ackedStale)}
-              activeOpacity={0.85}
-            >
-              <Text style={styles.payBtnText}>{isFree ? 'Get it FREE' : `Pay ${fmt(total)}`}</Text>
-            </TouchableOpacity>
+            {walletCovers ? (
+              <TouchableOpacity
+                style={[styles.payBtn, (!accepted || (requiresAck && !ackedStale)) && styles.payBtnDisabled]}
+                onPress={handleConfirm}
+                disabled={!accepted || (requiresAck && !ackedStale)}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+                accessibilityLabel={isFree ? 'Get this lead free' : 'Pay from wallet'}
+              >
+                <Text style={styles.payBtnText}>{isFree ? 'Get it FREE' : `Pay ${fmt(total)} from wallet`}</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
+          {retryNote ? (
+            <Text style={{ color: Colors.foreground, fontWeight: '700', fontSize: FontSize.sm }}>{retryNote}</Text>
+          ) : null}
+          {!isFree && onPayCard ? (
+            <PaymentButtons
+              disabled={!accepted || (requiresAck && !ackedStale)}
+              showWallet={showWalletPay}
+              showCard={showCardPay}
+              walletLabel="buy"
+              onWalletPay={() => {
+                if (!accepted || (requiresAck && !ackedStale)) return;
+                setAccepted(false);
+                setAckedStale(false);
+                onPayCard('wallet');
+              }}
+              showCashApp={showCashApp}
+              onCashApp={() => {
+                if (!accepted || (requiresAck && !ackedStale) || !onPayCard) return;
+                setAccepted(false);
+                setAckedStale(false);
+                onPayCard('cashapp');
+              }}
+              onCard={() => handleCard()}
+            />
+          ) : null}
         </View>
       </View>
     </Modal>

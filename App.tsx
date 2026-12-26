@@ -1,19 +1,32 @@
 import React, { useEffect, useRef } from 'react';
-import { Platform, AppState } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import * as SplashScreen from 'expo-splash-screen';
 import * as Notifications from 'expo-notifications';
-import * as Device from 'expo-device';
 import Constants from 'expo-constants';
 import { StripeProvider } from '@stripe/stripe-react-native';
+import { StripeRedirectHandler } from '@/components/StripeRedirectHandler';
+import { appScheme } from '@/lib/stripePay';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
-import { PUSH_TOKEN_STORAGE_KEY } from '@/lib/pushToken';
 import { ThemeProvider } from '@/contexts/ThemeContext';
+import { NabbitModalHost } from '@/components/NabbitModal';
 import { AppNavigator, navigationRef } from '@/navigation/AppNavigator';
-import { pushApi } from '@/lib/api';
+import { profileApi } from '@/lib/api';
+import { registerForPushNotifications } from '@/lib/pushRegister';
+import { isAccountHeld, noteAccountHoldError, setAccountHeld, subscribeAccountHold } from '@/lib/accountHold';
+import { AccountHoldScreen } from '@/screens/shared/AccountHoldScreen';
+import { VersionGate } from '@/components/VersionGate';
+import { whenVersionGateAllowsNavigation } from '@/lib/versionGateState';
+import { isWalletDeepLink } from '@/lib/walletDeepLink';
 import { notificationEvents } from '@/lib/notificationEvents';
+import {
+  flushPendingCallReminder,
+  isCallReminderNotification,
+  parseCallReminderTarget,
+  queueCallReminder,
+  setCallReminderSignedIn,
+} from '@/lib/callReminder';
 import * as Sentry from '@sentry/react-native';
 
 // ── Error monitoring (Sentry) ──────────────────────────────────────────────
@@ -56,111 +69,10 @@ Notifications.setNotificationHandler({
     shouldShowAlert: true,
     shouldPlaySound: true,
     shouldSetBadge:  true,
+    shouldShowBanner: true,
+    shouldShowList: true,
   }),
 });
-
-async function registerForPushNotifications(userId: string): Promise<void> {
-  try {
-    await registerForPushNotificationsInner(userId);
-  } catch (e: any) {
-    // Guard the WHOLE flow: on Mac Catalyst (and any device where the OS
-    // disallows notifications) Notifications.getPermissionsAsync/
-    // requestPermissionsAsync REJECT with "Notifications are not allowed for
-    // this application" (UNErrorDomain Code=1). This function is called
-    // fire-and-forget from PushRegistrar, so an un-caught reject here becomes
-    // an UNHANDLED promise rejection → Sentry pages on a benign, expected
-    // no-notifications environment. Swallow to a log; there's simply no push
-    // token to register on such a device.
-    console.log('[push] Registration skipped/failed:', e?.message ?? String(e));
-  }
-}
-
-async function registerForPushNotificationsInner(userId: string): Promise<void> {
-  if (!Device.isDevice) return; // simulators can't receive push notifications
-
-  const { status: existingStatus } = await Notifications.getPermissionsAsync();
-  let finalStatus = existingStatus;
-
-  if (existingStatus !== 'granted') {
-    const { status } = await Notifications.requestPermissionsAsync();
-    finalStatus = status;
-  }
-
-  if (finalStatus !== 'granted') {
-    console.log('[push] Permission not granted');
-    return;
-  }
-
-  // Android requires a notification channel — one per selectable alert sound
-  // (Android bakes the sound into the channel, so the push's channelId chooses it).
-  if (Platform.OS === 'android') {
-    const base = {
-      importance: Notifications.AndroidImportance.MAX,
-      vibrationPattern: [0, 250, 250, 250],
-      lightColor: '#f97316',
-    };
-    await Notifications.setNotificationChannelAsync('default', {
-      ...base, name: 'Lead Alerts', sound: 'lead_alert.wav',
-    });
-    await Notifications.setNotificationChannelAsync('leads-emergency', {
-      ...base, name: 'Lead Alerts — Emergency',
-      vibrationPattern: [0, 400, 200, 400, 200, 400], sound: 'lead_emergency.wav',
-    });
-    await Notifications.setNotificationChannelAsync('leads-ping', {
-      ...base, name: 'Lead Alerts — Ping', sound: 'lead_ping.wav',
-    });
-  }
-
-  // Get the Expo push token for this device
-  // Try both locations where EAS stores the project ID
-  const projectId =
-    Constants.expoConfig?.extra?.eas?.projectId ??
-    (Constants as unknown as { easConfig?: { projectId?: string } }).easConfig?.projectId;
-
-  if (!projectId) {
-    console.warn('[push] No EAS projectId in app config — cannot get push token');
-    return;
-  }
-
-  // Retry up to 3 times with exponential backoff — Expo's token service can
-  // be temporarily unreachable at startup (503/timeout) if the network isn't
-  // fully ready yet.  We log silently and retry rather than alarming the user.
-  let expoToken: string | null = null;
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    try {
-      const result = await Notifications.getExpoPushTokenAsync({ projectId });
-      expoToken = result.data;
-      console.log('[push] Got token:', expoToken.slice(0, 40) + '…');
-      break;
-    } catch (e: any) {
-      console.warn(`[push] Token fetch attempt ${attempt}/3 failed:`, e?.message ?? String(e));
-      if (attempt < 3) {
-        // Wait 3s then 6s before retrying
-        await new Promise(r => setTimeout(r, attempt * 3_000));
-      }
-    }
-  }
-
-  if (!expoToken) {
-    // All retries exhausted — token will be re-attempted next time the user
-    // opens the app (AppState foreground listener in PushRegistrar).
-    console.error('[push] Could not get Expo push token after 3 attempts — will retry on next app open');
-    return;
-  }
-
-  // Save via the API endpoint (service role) so RLS can never silently drop the write.
-  // This updates both push_subscriptions AND profiles.expo_push_token, ensuring
-  // all server-side notification paths (dispatch, signal notify, lead-sold notify)
-  // can find this token with a direct column lookup.
-  try {
-    await pushApi.register(expoToken, Platform.OS);
-    // Remember this device's token so sign-out can unregister it (see AuthContext).
-    AsyncStorage.setItem(PUSH_TOKEN_STORAGE_KEY, expoToken).catch(() => {});
-    console.log('[push] Token saved ✅ for user', userId);
-  } catch (e: any) {
-    console.error('[push] Failed to save token via API:', e?.message ?? String(e));
-  }
-}
 
 // Inner component that has access to auth context.
 // Runs on every login / token refresh — safe to run multiple times
@@ -206,26 +118,60 @@ function PushRegistrar() {
  * highlight the card without relying on React Navigation route params.
  */
 function PushResponseHandler() {
+  const { session, loading } = useAuth();
+  const sessionRef = useRef(session);
+  const loadingRef = useRef(loading);
+  sessionRef.current = session;
+  loadingRef.current = loading;
+
+  useEffect(() => {
+    setCallReminderSignedIn(!!session && !loading);
+  }, [session, loading]);
+
   useEffect(() => {
     function handleResponse(response: Notifications.NotificationResponse | null) {
       if (!response) return;
-      const data       = response.notification.request.content.data as Record<string, unknown>;
+      const content    = response.notification.request.content;
+      const data       = (content.data ?? {}) as Record<string, unknown>;
       const type       = data?.type       as string | undefined;
       const leadId     = data?.leadId     as string | undefined;
       const purchaseId = data?.purchaseId as string | undefined;
+      const title      = typeof content.title === 'string' ? content.title : '';
 
       const tryNavigate = (fn: () => void) => {
-        if (navigationRef.current?.isReady()) {
-          fn();
-        } else {
-          setTimeout(() => tryNavigate(fn), 200);
-        }
+        whenVersionGateAllowsNavigation(() => {
+          if (navigationRef.current?.isReady()) {
+            fn();
+          } else {
+            setTimeout(() => tryNavigate(fn), 200);
+          }
+        });
       };
+
+      // Win-back push: open the wallet or a lead after the version gate allows it.
+      if (type === 'winback') {
+        const url = typeof data?.url === 'string' ? data.url : '';
+        tryNavigate(() => openWinbackUrl(url));
+        return;
+      }
+
+      // Call reminder: open this purchased lead (phone + call button).
+      if (isCallReminderNotification(data, title)) {
+        queueCallReminder(
+          parseCallReminderTarget(data),
+          response.notification.request.identifier,
+        );
+        tryNavigate(() => {
+          setCallReminderSignedIn(!!sessionRef.current && !loadingRef.current);
+          void flushPendingCallReminder();
+        });
+        return;
+      }
 
       // ── Provider: their submitted lead was purchased ───────────────────────
       if (type === 'lead_sold') {
         tryNavigate(() => {
-          navigationRef.current!.navigate('MySubmissions' as never);
+          (navigationRef.current as any)?.navigate('MySubmissions');
         });
         return;
       }
@@ -233,7 +179,7 @@ function PushResponseHandler() {
       // ── Provider: legacy signal push → the Messages inbox (signals retired) ─
       if (type === 'lead_signal') {
         tryNavigate(() => {
-          navigationRef.current!.navigate('MessagesTab' as never);
+          (navigationRef.current as any)?.navigate('Messages');
         });
         return;
       }
@@ -242,15 +188,13 @@ function PushResponseHandler() {
       if (type === 'lead_signal_response' && leadId) {
         tryNavigate(() => {
           // First navigate to My Leads tab so it's in the stack…
-          navigationRef.current!.navigate('BuyerTabs' as never, {
-            screen: 'MyLeads',
-          } as never);
+          (navigationRef.current as any)?.navigate('MainTabs', { screen: 'Buy' });
           // …then push LeadDetail on top (100 ms delay so BuyerTabs settles first)
           setTimeout(() => {
-            navigationRef.current?.navigate('LeadDetail' as never, {
+            (navigationRef.current as any)?.navigate('LeadDetail', {
               leadId,
               purchaseId,
-            } as never);
+            });
           }, 100);
         });
         return;
@@ -274,14 +218,14 @@ function PushResponseHandler() {
         const role = data?.role as string | undefined;
         if (role === 'provider') {
           tryNavigate(() => {
-            (navigationRef.current as any)?.navigate('MessagesTab', {
+            (navigationRef.current as any)?.navigate('Messages', {
               screen: 'ReachChat',
               params: { leadId },
             });
           });
         } else {
           tryNavigate(() => {
-            (navigationRef.current as any)?.navigate('BuyerTabs', { screen: 'MyLeads' });
+            (navigationRef.current as any)?.navigate('MainTabs', { screen: 'Buy' });
             setTimeout(() => {
               (navigationRef.current as any)?.navigate('LeadDetail', { leadId, purchaseId });
             }, 100);
@@ -298,9 +242,7 @@ function PushResponseHandler() {
 
       // Navigate to ensure the LiveFeed tab is visible.
       tryNavigate(() => {
-        navigationRef.current!.navigate('BuyerTabs' as never, {
-          screen: 'LiveFeed',
-        } as never);
+        (navigationRef.current as any)?.navigate('MainTabs', { screen: 'Buy' });
       });
     }
 
@@ -321,20 +263,78 @@ function PushResponseHandler() {
 const STRIPE_PK = (Constants.expoConfig?.extra?.stripePublishableKey as string) ?? '';
 const STRIPE_MERCHANT_ID = (Constants.expoConfig?.extra?.stripeMerchantId as string) ?? 'merchant.com.leadco.marketplace';
 
+async function recheckAccountHold() {
+  if (!isAccountHeld()) return;
+  try {
+    await profileApi.get();
+    setAccountHeld(false);
+  } catch (e) {
+    noteAccountHoldError(e);
+  }
+}
+
+function openWinbackUrl(url: string) {
+  const nav = navigationRef.current as any;
+  if (!nav) return;
+  const raw = url.trim();
+  const lower = raw.toLowerCase();
+  if (isWalletDeepLink(raw) || lower === 'wallet' || lower === '/wallet') {
+    nav.navigate('MainTabs', { screen: 'Wallet' });
+    return;
+  }
+  const leadMatch = raw.match(/(?:lead|leads)\/([A-Za-z0-9-]+)/i)
+    ?? raw.match(/[?&]leadId=([A-Za-z0-9-]+)/i);
+  const purchaseMatch = raw.match(/[?&]purchaseId=([A-Za-z0-9-]+)/i);
+  if (leadMatch?.[1]) {
+    nav.navigate('MainTabs', { screen: 'Buy' });
+    setTimeout(() => {
+      nav.navigate('LeadDetail', { leadId: leadMatch[1], purchaseId: purchaseMatch?.[1] });
+    }, 100);
+    return;
+  }
+  nav.navigate('MainTabs', { screen: 'Buy' });
+}
+
+function HeldOrApp() {
+  const [held, setHeld] = React.useState(isAccountHeld());
+  React.useEffect(() => subscribeAccountHold(setHeld), []);
+  React.useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') recheckAccountHold();
+    });
+    return () => sub.remove();
+  }, []);
+  if (held) return <AccountHoldScreen />;
+  return (
+    <>
+      <PushRegistrar />
+      <PushResponseHandler />
+      <AppNavigator />
+    </>
+  );
+}
+
 function App() {
   useEffect(() => {
     SplashScreen.hideAsync();
   }, []);
 
   return (
-    <StripeProvider publishableKey={STRIPE_PK} merchantIdentifier={STRIPE_MERCHANT_ID}>
+    <StripeProvider
+      publishableKey={STRIPE_PK}
+      merchantIdentifier={STRIPE_MERCHANT_ID}
+      urlScheme={appScheme()}
+      setReturnUrlSchemeOnAndroid
+    >
       <SafeAreaProvider>
         <ThemeProvider>
           <AuthProvider>
             <StatusBar style="auto" />
-            <PushRegistrar />
-            <PushResponseHandler />
-            <AppNavigator />
+            <StripeRedirectHandler />
+            <VersionGate>
+              <HeldOrApp />
+            </VersionGate>
+            <NabbitModalHost />
           </AuthProvider>
         </ThemeProvider>
       </SafeAreaProvider>

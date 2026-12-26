@@ -1,80 +1,6 @@
-import Constants from 'expo-constants';
-import { supabase } from './supabase';
+import { BASE, authHeaders, request } from '@/api/client';
 
-export const BASE = (Constants.expoConfig?.extra?.apiBaseUrl as string) ?? 'https://www.nabbitmarketplace.com';
-
-/** Exported so screens that need a raw fetch (e.g. submit lead with duplicate handling) can share the same auth token logic. */
-export async function authHeaders(): Promise<Record<string, string>> {
-  let { data: { session } } = await supabase.auth.getSession();
-  // Access tokens live 60 minutes and iOS suspends the auto-refresh timer in
-  // the background — an app woken after ~1h can hand out an EXPIRED token,
-  // which the API silently treats as "not logged in" (guest): My Matches
-  // empties, notification taps toast "no longer available". Caught live on
-  // 58-minute-old notifications. Refresh proactively when expired or within
-  // 30s of it.
-  const expiresAtMs = (session?.expires_at ?? 0) * 1000;
-  if (session && expiresAtMs < Date.now() + 30_000) {
-    try {
-      const { data } = await supabase.auth.refreshSession();
-      if (data.session) session = data.session;
-    } catch { /* keep the old token — server 401 will surface it */ }
-  }
-  const token = session?.access_token;
-  return {
-    'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  };
-}
-
-async function request<T>(path: string, opts?: RequestInit): Promise<T> {
-  const headers = await authHeaders();
-  // Force a network trip on every call — prevents iOS NSURLSession from
-  // serving a stale cached response (e.g. old My Leads list right after a purchase).
-  // Cache-Control alone is NOT enough on iOS: every GET also gets a unique
-  // ?_t= timestamp param. (My Submissions was stuck on a cached empty list
-  // forever because only /api/my-leads had the buster.)
-  const method = (opts?.method ?? 'GET').toUpperCase();
-  if (method === 'GET') {
-    path += (path.includes('?') ? '&' : '?') + `_t=${Date.now()}`;
-  }
-  const doFetch = (hdrs: Record<string, string>) => fetch(`${BASE}${path}`, {
-    ...opts,
-    headers: {
-      ...hdrs,
-      ...opts?.headers,
-      'Cache-Control': 'no-cache',
-      Pragma:          'no-cache',
-    },
-  });
-
-  let res = await doFetch(headers);
-
-  // 401 with a token attached = the token died mid-flight (expiry race).
-  // Force-refresh the session and retry ONCE with the new token.
-  if (res.status === 401 && headers.Authorization) {
-    try {
-      const { data } = await supabase.auth.refreshSession();
-      if (data.session?.access_token) {
-        res = await doFetch({ ...headers, Authorization: `Bearer ${data.session.access_token}` });
-      }
-    } catch { /* fall through to the error below */ }
-  }
-
-  // Read as text first: a transient gateway error (Cloudflare/Supabase 525,
-  // Vercel 502/504) returns an HTML page, not JSON. res.json() would throw and
-  // its message = the raw HTML — which screens then rendered verbatim in the UI.
-  const text = await res.text();
-  let body: any = null;
-  try { body = text ? JSON.parse(text) : null; } catch { /* non-JSON error page */ }
-  if (!res.ok) {
-    const msg = body?.error
-      ?? (res.status >= 500
-        ? 'Connection problem — please try again in a moment.'
-        : `Request failed (${res.status})`);
-    throw new Error(msg);
-  }
-  return body as T;
-}
+export { BASE, authHeaders };
 
 // ── Leads ─────────────────────────────────────────────────────────────────
 export type Lead = {
@@ -158,20 +84,89 @@ export type PurchasedLead = Lead & {
   // for the buyer's records, but the phone number has been removed.
   is_old?: boolean;
   phone_scrubbed_at?: string | null;
+  /** Buyer job result from GET /api/my-leads. Null when unmarked or the table is not present yet. */
+  job_outcome?: 'won' | 'lost' | null;
+  job_revenue_cents?: number | null;
+  job_marked_at?: string | null;
+  /** Buyer report on this purchase. Null when none, or the reports table is not present yet. */
+  report_status?: string | null;
+  report_reason?: string | null;
+  /** True for promo claims and any $0 purchase. Missing on older backends. */
+  isFreeLead?: boolean;
+  is_free_lead?: boolean;
+  purchaseType?: 'paid' | 'first_lead_free' | 'winback_free' | 'free';
+  purchase_type?: 'paid' | 'first_lead_free' | 'winback_free' | 'free';
 };
+
+export type FeedFallback = {
+  reason?: string;
+  scope?: string;
+  firstLeadFree?: boolean;
+  leads: Lead[];
+};
+
+export type LiveFeedPayload = {
+  leads: Lead[];
+  fallback: FeedFallback | null;
+};
+
+export type UnlockResult = {
+  success?: boolean;
+  purchase_id?: string;
+  purchaseId?: string;
+  alreadyOwned?: boolean;
+  already_owned?: boolean;
+  message?: string;
+  isFreeLead?: boolean;
+  purchaseType?: 'paid' | 'first_lead_free' | 'winback_free' | 'free';
+};
+
+function asLeadArray(value: unknown): Lead[] {
+  return Array.isArray(value) ? value as Lead[] : [];
+}
+
+function normalizeLiveFeed(raw: unknown): LiveFeedPayload {
+  if (Array.isArray(raw)) return { leads: raw as Lead[], fallback: null };
+  if (!raw || typeof raw !== 'object') return { leads: [], fallback: null };
+  const body = raw as { leads?: unknown; fallback?: unknown };
+  const fallbackRaw = body.fallback && typeof body.fallback === 'object'
+    ? body.fallback as { reason?: string; scope?: string; firstLeadFree?: boolean; leads?: unknown }
+    : null;
+  const fallbackLeads = fallbackRaw ? asLeadArray(fallbackRaw.leads) : [];
+  return {
+    leads: asLeadArray(body.leads),
+    fallback: fallbackRaw && fallbackLeads.length > 0
+      ? {
+          reason: fallbackRaw.reason,
+          scope: fallbackRaw.scope,
+          firstLeadFree: fallbackRaw.firstLeadFree,
+          leads: fallbackLeads,
+        }
+      : null,
+  };
+}
 
 export type BuyerLocation = { lat: number; lng: number } | null;
 
 export const leadsApi = {
-  getLive: (location?: BuyerLocation, opts?: { matched?: boolean; category?: string }) => {
+  getLive: async (location?: BuyerLocation, opts?: { matched?: boolean; category?: string }) => {
+    const feed = await leadsApi.getLiveFeed(location, opts);
+    return feed.leads;
+  },
+  getLiveFeed: async (
+    location?: BuyerLocation,
+    opts?: { matched?: boolean; category?: string; includeFallback?: boolean },
+  ): Promise<LiveFeedPayload> => {
     // matched=1 scopes to the buyer's own categories server-side (a locksmith
     // never loads insurance leads) so the feed stays light at scale.
     const p = new URLSearchParams();
     if (location) { p.set('buyer_lat', String(location.lat)); p.set('buyer_lng', String(location.lng)); }
     if (opts?.category) p.set('category', opts.category);
     else if (opts?.matched) p.set('matched', '1');
+    if (opts?.includeFallback) p.set('include_fallback', '1');
     const qs = p.toString();
-    return request<Lead[]>(`/api/leads${qs ? `?${qs}` : ''}`);
+    const raw = await request<Lead[] | LiveFeedPayload>(`/api/leads${qs ? `?${qs}` : ''}`);
+    return normalizeLiveFeed(raw);
   },
   // Append a cache-busting timestamp so iOS NSURLSession never serves a stale
   // cached response for this URL.  Without this, the pre-unlock My Leads list
@@ -184,19 +179,33 @@ export const leadsApi = {
   /** Full call log for a purchase — every bridge call + its AI analysis. */
   getCalls: (purchaseId: string) =>
     request<CallLogEntry[]>(`/api/my-leads/calls?purchase_id=${encodeURIComponent(purchaseId)}`),
-  unlock: (id: string)                 => request<{ success: boolean; purchase_id: string }>(`/api/leads/${id}/unlock`, { method: 'POST' }),
+  unlock: (id: string)                 => request<UnlockResult>(`/api/leads/${id}/unlock`, { method: 'POST' }),
 };
 
 // ── Report a lead ─────────────────────────────────────────────────────────────
-// Flags a purchased lead as fake / inactive / suspicious for platform review.
-// Unlike a dispute this moves NO money — it's how a buyer surfaces a bad lead on
-// a final (verified) sale. Backend: POST /api/lead-reports.
-export type ReportReason = 'fake' | 'inactive' | 'suspicious';
+// A report never refunds and never reopens a dispute. Allowed for 30 days after
+// purchase, including after the sale is final. One report per purchase.
+// Backend: POST /api/purchases/:id/report
+export const PURCHASE_REPORT_REASONS = [
+  { code: 'customer_unreachable_after_appointment', label: 'Customer stopped answering after booking' },
+  { code: 'staged_or_fake_customer', label: 'Looks staged or fake' },
+  { code: 'wrong_or_mismatched_info', label: 'Wrong or mismatched info' },
+  { code: 'duplicate_or_resold', label: 'Duplicate or resold lead' },
+  { code: 'other', label: 'Other' },
+] as const;
+
+export type PurchaseReportReason = (typeof PURCHASE_REPORT_REASONS)[number]['code'];
+
+export const REPORT_NOTES_MAX = 1000;
+
 export const reportsApi = {
-  report: (data: { leadId: string; purchaseId: string; reason: ReportReason; note?: string }) =>
-    request<{ id: string }>('/api/lead-reports', {
+  report: (purchaseId: string, data: { reason: PurchaseReportReason; notes?: string }) =>
+    request<{ id: string; status: string }>(`/api/purchases/${encodeURIComponent(purchaseId)}/report`, {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify({
+        reason: data.reason,
+        ...(data.notes ? { notes: data.notes } : {}),
+      }),
     }),
 };
 
@@ -217,10 +226,9 @@ export interface CallLogEntry {
   } | null;
 }
 
-// ── In-app card intro purchase ──────────────────────────────────────────────
-// First 3 leads may be bought directly with a debit card / Apple Pay via the
-// native PaymentSheet. Throws Error('card_intro_exhausted') once the trial is
-// used up (caller then routes to ACH Add Funds), or Error('already_sold').
+// ── In-app card / Apple Pay / Google Pay purchase ───────────────────────────
+// Every lead may be paid with PaymentSheet. The server decides eligibility;
+// the client does not assume a 3-lead intro cap.
 export type CardIntent = {
   clientSecret:   string;
   ephemeralKey:   string;
@@ -228,12 +236,22 @@ export type CardIntent = {
   publishableKey: string | null;
   purchaseId:     string;
   amountCents:    number;
-  introRemaining: number;
+  introRemaining?: number;
+  method?: string;
+  paymentIntentId?: string;
 };
 
 export const paymentsApi = {
-  createCardIntent: (leadId: string) =>
-    request<CardIntent>(`/api/leads/${leadId}/card-intent`, { method: 'POST' }),
+  createCardIntent: (leadId: string, method?: 'card' | 'cashapp') =>
+    request<CardIntent & { alreadyOwned?: boolean; already_owned?: boolean; message?: string }>(`/api/leads/${leadId}/card-intent`, {
+      method: 'POST',
+      body: JSON.stringify(method ? { method } : {}),
+    }),
+  createMobileUnlockCheckout: (leadId: string) =>
+    request<CardIntent & { alreadyOwned?: boolean; already_owned?: boolean; message?: string; checkoutUrl?: string }>(
+      `/api/leads/${leadId}/mobile-unlock-checkout`,
+      { method: 'POST', body: '{}' },
+    ),
 };
 
 // ── Lead Rating ───────────────────────────────────────────────────────────────
@@ -420,6 +438,8 @@ export type Profile = {
   role: 'buyer' | 'provider' | 'admin';
   full_name: string | null;
   phone: string | null;
+  phone_verified?: boolean;
+  phoneVerified?: boolean;
   onboarding_complete: boolean;
   /** Dual-role capabilities. Single-role accounts have exactly one true. */
   can_buy?: boolean;
@@ -445,6 +465,30 @@ export const profileApi = {
 };
 
 // ── Account (dual-role) ─────────────────────────────────────────────────────
+export type CallingPhone = {
+  id: string;
+  phone: string;
+  verified_at?: string | null;
+};
+
+function asCallingPhones(body: unknown): CallingPhone[] {
+  const rows = Array.isArray(body)
+    ? body
+    : body && typeof body === 'object' && Array.isArray((body as { phones?: unknown }).phones)
+      ? (body as { phones: unknown[] }).phones
+      : [];
+  return rows.flatMap((row) => {
+    if (!row || typeof row !== 'object') return [];
+    const item = row as { id?: unknown; phone?: unknown; verified_at?: unknown };
+    if (typeof item.id !== 'string' || typeof item.phone !== 'string') return [];
+    return [{
+      id: item.id,
+      phone: item.phone,
+      verified_at: typeof item.verified_at === 'string' ? item.verified_at : null,
+    }];
+  });
+}
+
 export const accountApi = {
   /** Add the missing side to a single-role account (makes it dual). After this
    *  the user signs out + back in and picks the new side at the gate. */
@@ -453,6 +497,21 @@ export const accountApi = {
       '/api/account/enable-role',
       { method: 'POST', body: JSON.stringify({ role }) },
     ),
+  callingPhones: async () => asCallingPhones(await request<unknown>('/api/account/calling-phones')),
+  sendCallingPhoneCode: (phone: string) =>
+    request<{ ok?: boolean }>('/api/account/calling-phones', {
+      method: 'POST',
+      body: JSON.stringify({ phone }),
+    }),
+  verifyCallingPhone: (phone: string, code: string) =>
+    request<{ ok?: boolean }>('/api/account/calling-phones/verify', {
+      method: 'POST',
+      body: JSON.stringify({ phone, code }),
+    }),
+  deleteCallingPhone: (id: string) =>
+    request<{ ok?: boolean }>(`/api/account/calling-phones/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
 };
 
 // ── Preferences ────────────────────────────────────────────────────────────
@@ -510,6 +569,8 @@ export type ServiceCategory = {
   id: string;
   name: string;
   group_name: string | null;
+  /** 30-day lead count when the categories API includes it. */
+  lead_volume_30d?: number | null;
 };
 
 export const categoriesApi = {
@@ -649,7 +710,7 @@ export const promoApi = {
 };
 
 // ── Wallet deposits ────────────────────────────────────────────────────────
-// Routes through /api/wallet/deposit (ACH + Cash App intro window) — same
+// Routes through /api/wallet/deposit (Cash App intro window) — same
 // endpoint the Account screen uses. mobile:true → checkout redirects back
 // into the app via leadco:// deep links.
 export const walletApi = {
@@ -659,9 +720,11 @@ export const walletApi = {
     }),
 
   // NATIVE deposit — returns a PaymentIntent client secret for Stripe's
-  // in-app PaymentSheet (Cash App app-to-app / native ACH bank connect), no
-  // browser. Server enforces the same Cash App earned-trust caps as /deposit.
-  depositIntent: (amountCents: number, method: 'cashapp' | 'applepay' | 'bank') =>
+  // in-app PaymentSheet (card / Google Pay, Cash App app-to-app), no browser.
+  // Server enforces the same Cash App
+  // earned-trust caps as /deposit. Android sends 'googlepay' for card +
+  // Google Pay (PaymentIntent payment_method_types ['card']).
+  depositIntent: (amountCents: number, method: 'cashapp' | 'applepay' | 'googlepay') =>
     request<{ clientSecret: string; publishableKey: string | null; purchaseId: string }>(
       '/api/wallet/deposit-intent',
       { method: 'POST', body: JSON.stringify({ amountCents, method }) },
