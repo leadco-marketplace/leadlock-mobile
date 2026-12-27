@@ -12,7 +12,7 @@ import {
 } from '@/lib/api';
 import { walletApi } from '@/api/wallet';
 import { sellerApi } from '@/api/seller';
-import { ensureStripe, walletPaySheetOptions, cardDepositMethod } from '@/lib/stripePay';
+import { ensureStripe, walletPaySheetOptions, cardDepositMethod, STRIPE_UNAVAILABLE_MESSAGE } from '@/lib/stripePay';
 import { Colors, Spacing, Radius, FontSize } from '@/theme';
 import { nabbitAlert } from '@/components/NabbitModal';
 import { errorCodeOf, reportClientEvent, reportPaymentSheetError } from '@/lib/clientEvents';
@@ -277,7 +277,10 @@ export function OnboardingScreen() {
     setBuyingCents(amountCents);
     try {
       const intent = await walletApi.depositIntent(amountCents, cardDepositMethod());
-      await ensureStripe(intent.publishableKey);
+      if (!(await ensureStripe(intent.publishableKey))) {
+        setError(STRIPE_UNAVAILABLE_MESSAGE);
+        return;
+      }
       const { error: initErr } = await initPaymentSheet({
         ...walletPaySheetOptions('payment'),
         paymentIntentClientSecret: intent.clientSecret,
@@ -316,7 +319,10 @@ export function OnboardingScreen() {
         setError('You can add a card later from Wallet. Apple Pay and Google Pay still work at checkout.');
         return;
       }
-      await ensureStripe(intent.publishableKey);
+      if (!(await ensureStripe(intent.publishableKey))) {
+        setError(STRIPE_UNAVAILABLE_MESSAGE);
+        return;
+      }
       const { error: initErr } = await initPaymentSheet({
         ...walletPaySheetOptions('setup'),
         setupIntentClientSecret: intent.clientSecret,

@@ -5,6 +5,24 @@ import { initStripe, PlatformPay } from '@stripe/stripe-react-native';
 export const STRIPE_MERCHANT_ID =
   (Constants.expoConfig?.extra?.stripeMerchantId as string) ?? 'merchant.com.leadco.marketplace';
 
+export const STRIPE_UNAVAILABLE_MESSAGE =
+  'Payments are temporarily unavailable. Please try again in a moment.';
+
+let initializedKey: string | null = null;
+
+export function configuredStripePublishableKey(): string {
+  return String(Constants.expoConfig?.extra?.stripePublishableKey ?? '').trim();
+}
+
+export function isStripePublishableKey(value?: string | null): boolean {
+  const key = String(value ?? '').trim();
+  return key.startsWith('pk_live_') || key.startsWith('pk_test_');
+}
+
+export function stripeIsInitialized(): boolean {
+  return initializedKey != null;
+}
+
 export function appScheme(): string {
   return (Constants.expoConfig?.scheme as string) ?? 'leadco';
 }
@@ -19,17 +37,31 @@ export function isStripeReturnUrl(url: string | null | undefined): boolean {
   return url.includes('stripe-redirect') || url.includes('safepay') || url.includes('stripe_redirect');
 }
 
-export async function ensureStripe(publishableKey?: string | null) {
-  if (!publishableKey) return;
+/**
+ * Initialize Stripe with the server key when present, otherwise the build-time
+ * publishable key. Returns false when no usable key is available so callers can
+ * show a friendly error instead of hitting native Stripe APIs uninitialized.
+ */
+export async function ensureStripe(publishableKey?: string | null): Promise<boolean> {
+  const key = String(publishableKey ?? '').trim() || configuredStripePublishableKey();
+  if (!isStripePublishableKey(key)) return stripeIsInitialized();
+  if (initializedKey === key) return true;
   try {
     await initStripe({
-      publishableKey,
+      publishableKey: key,
       merchantIdentifier: STRIPE_MERCHANT_ID,
       urlScheme: appScheme(),
       setReturnUrlSchemeOnAndroid: true,
     });
+    initializedKey = key;
+    return true;
   } catch {
-    /* provider already initialized */
+    // StripeProvider may already have initialized this key at launch.
+    if (initializedKey === key || configuredStripePublishableKey() === key) {
+      initializedKey = key;
+      return true;
+    }
+    return stripeIsInitialized();
   }
 }
 

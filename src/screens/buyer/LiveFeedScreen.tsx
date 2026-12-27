@@ -9,7 +9,7 @@ import { leadsApi, paymentsApi, preferencesApi, Lead, Preference, BuyerLocation,
 import { walletApi, type BonusOffer } from '@/api/wallet';
 import { buyerPayMethods, paymentMethodsFrom } from '@/lib/payMethods';
 import { leadPaymentsApi } from '@/api/payments';
-import { ensureStripe, walletPaySheetOptions, platformPayParams, paymentSheetCustomer } from '@/lib/stripePay';
+import { ensureStripe, walletPaySheetOptions, platformPayParams, paymentSheetCustomer, STRIPE_UNAVAILABLE_MESSAGE } from '@/lib/stripePay';
 import { useStripe } from '@stripe/stripe-react-native';
 import * as Haptics from 'expo-haptics';
 import { SkeletonList } from '@/components/Skeleton';
@@ -629,7 +629,10 @@ export function LiveFeedScreen({
         nabbitAlert('Cash App Pay unavailable', 'Cash App Pay is not available for lead checkout yet. Pay with Apple Pay, Google Pay, or a card.');
         return;
       }
-      await ensureStripe(intent.publishableKey);
+      if (!(await ensureStripe(intent.publishableKey))) {
+        nabbitAlert('Payment error', STRIPE_UNAVAILABLE_MESSAGE);
+        return;
+      }
 
       if (kind === 'cashapp') {
         pendingCashApp.current = { lead, purchaseId: intent.purchaseId, clientSecret: intent.clientSecret };

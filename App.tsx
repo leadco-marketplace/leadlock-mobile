@@ -7,7 +7,7 @@ import * as Notifications from 'expo-notifications';
 import Constants from 'expo-constants';
 import { StripeProvider } from '@stripe/stripe-react-native';
 import { StripeRedirectHandler } from '@/components/StripeRedirectHandler';
-import { appScheme } from '@/lib/stripePay';
+import { appScheme, configuredStripePublishableKey, ensureStripe } from '@/lib/stripePay';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import { ThemeProvider } from '@/contexts/ThemeContext';
 import { NabbitModalHost } from '@/components/NabbitModal';
@@ -258,9 +258,9 @@ function PushResponseHandler() {
   return null;
 }
 
-// Stripe publishable key (public — safe to ship). Set app.json →
-// extra.stripePublishableKey to your pk_test_… / pk_live_… value.
-const STRIPE_PK = (Constants.expoConfig?.extra?.stripePublishableKey as string) ?? '';
+// Stripe publishable key (public — safe to ship). Injected at EAS build time
+// from STRIPE_PUBLISHABLE_KEY (live) or TEST_STRIPE_PUBLISHABLE_KEY (test).
+const STRIPE_PK = configuredStripePublishableKey();
 const STRIPE_MERCHANT_ID = (Constants.expoConfig?.extra?.stripeMerchantId as string) ?? 'merchant.com.leadco.marketplace';
 
 async function recheckAccountHold() {
@@ -317,6 +317,13 @@ function HeldOrApp() {
 function App() {
   useEffect(() => {
     SplashScreen.hideAsync();
+  }, []);
+
+  useEffect(() => {
+    // StripeProvider skips native init when the publishable key is blank.
+    // Initialize here when the build has a key so Google Pay / PaymentSheet
+    // cannot race PaymentConfiguration on Android.
+    void ensureStripe(STRIPE_PK);
   }, []);
 
   return (
