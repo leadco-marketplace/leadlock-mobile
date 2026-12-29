@@ -21,6 +21,7 @@ import { openPhoneVerification } from '@/lib/openPhoneVerification';
 import { JobResultCard } from '@/components/JobResultCard';
 import { isFreeLeadPurchase } from '@/lib/freeLead';
 import { ReportProblemLink } from '@/components/ReportProblemSheet';
+import { CallRecordings } from '@/components/CallRecordings';
 
 const BASE = (Constants.expoConfig?.extra?.apiBaseUrl as string) ?? 'https://www.nabbitmarketplace.com';
 
@@ -1499,6 +1500,9 @@ export function LeadDetailScreen() {
             )}
 
             <CallPanel purchaseId={lead.purchase_id} hasAlt={!!lead.has_phone_alt} />
+
+            {/* ── Call recordings — play / pause / seek the customer call ── */}
+            <CallRecordings purchaseId={lead.purchase_id} leadId={lead.id} />
 
             {/* ── Call History — every call, recording, analysis ── */}
             <CallHistory purchaseId={lead.purchase_id} />
