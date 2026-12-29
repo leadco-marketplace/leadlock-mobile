@@ -103,7 +103,7 @@ export async function waitForPaymentIntent(
   return 'processing';
 }
 
-export { verifyCashAppAfterSdkError, type CashAppSdkErrorVerdict } from './cashAppVerify';
+export { verifyCashAppAfterSdkError, cashAppSdkErrorStillPending, type CashAppSdkErrorVerdict } from './cashAppVerify';
 
 export function cashAppFailureMessage(error?: { code?: string; message?: string } | null): string {
   if (!error || error.code === 'Canceled') {

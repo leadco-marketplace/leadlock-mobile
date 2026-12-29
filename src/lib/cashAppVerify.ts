@@ -42,3 +42,16 @@ export async function verifyCashAppAfterSdkError(
   return sawPending ? 'pending' : 'failed';
 }
 
+/**
+ * A buyer who dismisses Cash App usually leaves the PaymentIntent in
+ * requires_action, which verifyCashAppAfterSdkError reports as pending.
+ * That SDK cancel is real: show the cancel error. A "Failed" SDK result
+ * with a still-pending intent is the false-failure case and must keep waiting.
+ */
+export function cashAppSdkErrorStillPending(
+  verdict: CashAppSdkErrorVerdict,
+  sdkError?: { code?: string } | null,
+): boolean {
+  return verdict === 'pending' && sdkError?.code !== 'Canceled';
+}
+

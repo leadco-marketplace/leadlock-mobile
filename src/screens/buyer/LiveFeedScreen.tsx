@@ -9,7 +9,7 @@ import { leadsApi, paymentsApi, preferencesApi, Lead, Preference, BuyerLocation,
 import { walletApi, type BonusOffer } from '@/api/wallet';
 import { buyerPayMethods, paymentMethodsFrom } from '@/lib/payMethods';
 import { leadPaymentsApi } from '@/api/payments';
-import { ensureStripe, walletPaySheetOptions, platformPayParams, paymentSheetCustomer, verifyCashAppAfterSdkError, STRIPE_UNAVAILABLE_MESSAGE } from '@/lib/stripePay';
+import { ensureStripe, walletPaySheetOptions, platformPayParams, paymentSheetCustomer, verifyCashAppAfterSdkError, cashAppSdkErrorStillPending, STRIPE_UNAVAILABLE_MESSAGE } from '@/lib/stripePay';
 import { useStripe } from '@stripe/stripe-react-native';
 import * as Haptics from 'expo-haptics';
 import { SkeletonList } from '@/components/Skeleton';
@@ -591,9 +591,30 @@ export function LiveFeedScreen({
     const sub = AppState.addEventListener('change', (state) => {
       const pending = pendingCashApp.current;
       if (state !== 'active' || !pending || finishingCashApp.current) return;
-      retrievePaymentIntent(pending.clientSecret).then(({ paymentIntent }) => {
+      retrievePaymentIntent(pending.clientSecret).then(async ({ paymentIntent }) => {
         if (paymentIntent?.status === 'Succeeded' || paymentIntent?.status === 'Processing') {
           finishCashAppPurchase(pending.lead, pending.purchaseId).catch(() => {});
+          return;
+        }
+        try {
+          const st = await leadPaymentsApi.pollCardIntent(pending.lead.id, pending.purchaseId);
+          if (st.status === 'paid') {
+            finishCashAppPurchase(pending.lead, pending.purchaseId).catch(() => {});
+            return;
+          }
+          if (st.status === 'failed' || st.status === 'refunded') {
+            pendingCashApp.current = null;
+            setConfirmingPurchase(false);
+            setPayRetryNote('Payment was not completed. Try again or choose another method.');
+            setModalLead(pending.lead);
+            return;
+          }
+        } catch { /* webhook may still be catching up */ }
+        // Still waiting on Cash App / Stripe. Keep the payment pending instead of
+        // claiming failure — the buyer may already have approved the charge.
+        if (paymentIntent?.status === 'RequiresAction' || paymentIntent?.status === 'RequiresConfirmation' || !paymentIntent?.status) {
+          setPayRetryNote('Still confirming your Cash App payment. If you approved it, the lead will appear in My Leads shortly. Do not pay again.');
+          setModalLead(pending.lead);
           return;
         }
         pendingCashApp.current = null;
@@ -601,9 +622,8 @@ export function LiveFeedScreen({
         setPayRetryNote('Payment was not completed. Try again or choose another method.');
         setModalLead(pending.lead);
       }).catch(() => {
-        pendingCashApp.current = null;
-        setConfirmingPurchase(false);
-        setPayRetryNote('Payment was not completed. Try again or choose another method.');
+        // A retrieve failure is not proof the charge failed. Keep polling.
+        setPayRetryNote('Still confirming your Cash App payment. If you approved it, the lead will appear in My Leads shortly. Do not pay again.');
         setModalLead(pending.lead);
       });
     });
@@ -662,9 +682,48 @@ export function LiveFeedScreen({
             await finishCashAppPurchase(lead, intent.purchaseId);
             return;
           }
-          if (verdict === 'pending') {
-            // Not settled either way. Do not claim failure: keep the payment
-            // pending so the foreground check can finish it, and tell the buyer.
+          if (cashAppSdkErrorStillPending(verdict, cashErr)) {
+            // Not settled either way. Do not claim failure: keep polling the
+            // PaymentIntent and purchase record, and tell the buyer not to pay again.
+            setPayRetryNote('Still confirming your Cash App payment. If you approved it, the lead will appear in My Leads shortly. Do not pay again.');
+            setModalLead(lead);
+            for (let i = 0; i < 16; i++) {
+              if (finishingCashApp.current) return;
+              try {
+                const { paymentIntent } = await retrievePaymentIntent(intent.clientSecret);
+                const piStatus = paymentIntent?.status;
+                if (piStatus === 'Succeeded' || piStatus === 'Processing') {
+                  await finishCashAppPurchase(lead, intent.purchaseId);
+                  return;
+                }
+                const st = await leadPaymentsApi.pollCardIntent(lead.id, intent.purchaseId);
+                if (st.status === 'paid') {
+                  await finishCashAppPurchase(lead, intent.purchaseId);
+                  return;
+                }
+                if (await handleAlreadyOwnedResponse(lead, st)) return;
+                if (st.status === 'failed' || st.status === 'refunded' || piStatus === 'Canceled' || piStatus === 'RequiresPaymentMethod') {
+                  break;
+                }
+              } catch { /* keep checking */ }
+              await new Promise((res) => setTimeout(res, 1000));
+            }
+            if (finishingCashApp.current) return;
+            try {
+              const st = await leadPaymentsApi.pollCardIntent(lead.id, intent.purchaseId);
+              if (st.status === 'paid' || await handleAlreadyOwnedResponse(lead, st)) {
+                if (st.status === 'paid') await finishCashAppPurchase(lead, intent.purchaseId);
+                return;
+              }
+              if (st.status === 'failed' || st.status === 'refunded') {
+                pendingCashApp.current = null;
+                setConfirmingPurchase(false);
+                reportPaymentSheetError(cashErr, 'cashapp', 'LiveFeed', intent.amountCents);
+                setPayRetryNote('Cash App payment was not completed. Try again or choose another method.');
+                setModalLead(lead);
+                return;
+              }
+            } catch { /* still pending */ }
             setConfirmingPurchase(false);
             setPayRetryNote('Still confirming your Cash App payment. If you approved it, the lead will appear in My Leads shortly. Do not pay again.');
             setModalLead(lead);

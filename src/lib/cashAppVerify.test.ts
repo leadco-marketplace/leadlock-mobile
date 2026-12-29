@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyCashAppAfterSdkError } from './cashAppVerify.ts';
+import { cashAppSdkErrorStillPending, verifyCashAppAfterSdkError } from './cashAppVerify.ts';
 
 function seq(statuses: Array<string | undefined>) {
   let i = 0;
@@ -38,4 +38,12 @@ test('canceled -> canceled', async () => {
 test('retrieve keeps throwing -> failed', async () => {
   const boom = async () => { throw new Error('network'); };
   assert.equal(await verifyCashAppAfterSdkError(boom, 's', { delayMs: 1 }), 'failed');
+});
+
+test('SDK Failed with a still-pending intent stays pending', () => {
+  assert.equal(cashAppSdkErrorStillPending('pending', { code: 'Failed' }), true);
+});
+
+test('SDK Canceled with a still-pending intent is a real cancel', () => {
+  assert.equal(cashAppSdkErrorStillPending('pending', { code: 'Canceled' }), false);
 });
