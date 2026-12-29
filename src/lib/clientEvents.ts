@@ -28,6 +28,7 @@ export function reportClientEvent(input: {
   screen: string;
   amountCents?: number | null;
   outcome?: ClientEventOutcome;
+  leadId?: string | null;
 }): void {
   void (async () => {
     try {
@@ -47,6 +48,7 @@ export function reportClientEvent(input: {
       if (typeof input.amountCents === 'number' && Number.isFinite(input.amountCents)) {
         body.amountCents = Math.round(input.amountCents);
       }
+      if (input.leadId) body.leadId = input.leadId;
       const res = await fetch(`${BASE}/api/client-events`, {
         method: 'POST',
         headers,
@@ -64,6 +66,7 @@ export function reportPaymentSheetError(
   step: string,
   screen: string,
   amountCents?: number | null,
+  leadId?: string | null,
 ): void {
   if (!error) return;
   const canceled = error.code === 'Canceled';
@@ -73,5 +76,6 @@ export function reportPaymentSheetError(
     screen,
     amountCents,
     outcome: canceled ? 'canceled' : 'failed',
+    leadId,
   });
 }

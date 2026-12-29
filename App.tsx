@@ -20,6 +20,7 @@ import { VersionGate } from '@/components/VersionGate';
 import { whenVersionGateAllowsNavigation } from '@/lib/versionGateState';
 import { isWalletDeepLink } from '@/lib/walletDeepLink';
 import { notificationEvents } from '@/lib/notificationEvents';
+import { trackLeadEngagement } from '@/lib/leadEngagement';
 import {
   flushPendingCallReminder,
   isCallReminderNotification,
@@ -236,6 +237,8 @@ function PushResponseHandler() {
 
       // ── Default: new lead notification → highlight card in Live Feed ───────
       if (!leadId) return;
+
+      trackLeadEngagement(leadId, 'alert_opened', { source: 'mobile_push' });
 
       // Emit first — LiveFeedScreen subscription or useFocusEffect will pick it up.
       notificationEvents.emit(leadId);

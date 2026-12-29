@@ -29,6 +29,7 @@ import { hideOwnedLeads, ownedLeadIds, ownedLeadsLoaded, purchaseIdForOwnedLead,
 import { buyerStatsEvents } from '@/lib/buyerStatsEvents';
 import { ApiError } from '@/api/client';
 import { routeIfPhoneUnverified } from '@/lib/openPhoneVerification';
+import { trackLeadEngagement } from '@/lib/leadEngagement';
 
 // LayoutAnimation is enabled by default on iOS; Android needs the experimental
 // flag (guarded — it's a no-op on the new architecture where it's always on).
@@ -495,6 +496,8 @@ export function LiveFeedScreen({
       return;
     }
     setPayRetryNote(null);
+    trackLeadEngagement(lead.id, 'checkout_started', { source: 'mobile_unlock_modal' });
+    trackLeadEngagement(lead.id, 'lead_viewed', { source: 'mobile_unlock_modal' });
     setModalLead(lead);  // open the payment modal
   }
 
@@ -718,7 +721,7 @@ export function LiveFeedScreen({
               if (st.status === 'failed' || st.status === 'refunded') {
                 pendingCashApp.current = null;
                 setConfirmingPurchase(false);
-                reportPaymentSheetError(cashErr, 'cashapp', 'LiveFeed', intent.amountCents);
+                reportPaymentSheetError(cashErr, 'cashapp', 'LiveFeed', intent.amountCents, lead.id);
                 setPayRetryNote('Cash App payment was not completed. Try again or choose another method.');
                 setModalLead(lead);
                 return;
@@ -731,7 +734,7 @@ export function LiveFeedScreen({
           }
           pendingCashApp.current = null;
           setConfirmingPurchase(false);
-          reportPaymentSheetError(cashErr, 'cashapp', 'LiveFeed', intent.amountCents);
+          reportPaymentSheetError(cashErr, 'cashapp', 'LiveFeed', intent.amountCents, lead.id);
           setPayRetryNote('Cash App payment was not completed. Try again or choose another method.');
           setModalLead(lead);
           return;
@@ -746,7 +749,7 @@ export function LiveFeedScreen({
           platformPayParams(intent.amountCents, 'Nabbit Marketplace'),
         );
         if (walletErr) {
-          reportPaymentSheetError(walletErr, 'platform_pay', 'LiveFeed', intent.amountCents);
+          reportPaymentSheetError(walletErr, 'platform_pay', 'LiveFeed', intent.amountCents, lead.id);
           setPayRetryNote(walletErr.code === 'Canceled'
             ? 'Payment canceled. Try again or choose another method.'
             : 'Payment not completed. Try again or choose another method.');
@@ -763,14 +766,14 @@ export function LiveFeedScreen({
         allowsDelayedPaymentMethods: false,
       });
       if (initErr) {
-        reportPaymentSheetError(initErr, 'payment_sheet_init', 'LiveFeed', intent.amountCents);
+        reportPaymentSheetError(initErr, 'payment_sheet_init', 'LiveFeed', intent.amountCents, lead.id);
         nabbitAlert('Payment error', initErr.message ?? 'Could not start payment.');
         return;
       }
 
       const { error: payErr } = await presentPaymentSheet();
       if (payErr) {
-        reportPaymentSheetError(payErr, 'card', 'LiveFeed', intent.amountCents);
+        reportPaymentSheetError(payErr, 'card', 'LiveFeed', intent.amountCents, lead.id);
         setPayRetryNote(payErr.code === 'Canceled'
           ? 'Payment canceled. Try again or choose another method.'
           : 'Payment not completed. Try again or choose another method.');
@@ -793,7 +796,7 @@ export function LiveFeedScreen({
           }
           if (st.status === 'paid') { paid = true; break; }
           if (st.status === 'failed') {
-            reportClientEvent({ errorCode: st.failureReason || 'payment_failed', step: 'payment', screen: 'LiveFeed', amountCents: intent.amountCents });
+            reportClientEvent({ errorCode: st.failureReason || 'payment_failed', step: 'payment', screen: 'LiveFeed', amountCents: intent.amountCents, leadId: lead.id });
             setPayRetryNote(`${leadUnlockFailureMessage(st)} Try again or choose another method.`);
             setModalLead(lead);
             return;
@@ -841,7 +844,7 @@ export function LiveFeedScreen({
       } else if (ce.code === 'account_on_hold' || ce.code === 'dispute_hold' || ce.message === 'account_on_hold' || ce.message === 'dispute_hold') {
         return;
       } else {
-        reportClientEvent({ errorCode: errorCodeOf(ce, 'payment_failed'), step: 'payment', screen: 'LiveFeed', amountCents: lead.buyer_price_cents ?? lead.price_cents });
+        reportClientEvent({ errorCode: errorCodeOf(ce, 'payment_failed'), step: 'payment', screen: 'LiveFeed', amountCents: lead.buyer_price_cents ?? lead.price_cents, leadId: lead.id });
         setPayRetryNote('Payment was not completed. Try again or choose another method.');
         setModalLead(lead);
       }
