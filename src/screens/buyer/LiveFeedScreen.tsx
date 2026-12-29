@@ -9,7 +9,7 @@ import { leadsApi, paymentsApi, preferencesApi, Lead, Preference, BuyerLocation,
 import { walletApi, type BonusOffer } from '@/api/wallet';
 import { buyerPayMethods, paymentMethodsFrom } from '@/lib/payMethods';
 import { leadPaymentsApi } from '@/api/payments';
-import { ensureStripe, walletPaySheetOptions, platformPayParams, paymentSheetCustomer, STRIPE_UNAVAILABLE_MESSAGE } from '@/lib/stripePay';
+import { ensureStripe, walletPaySheetOptions, platformPayParams, paymentSheetCustomer, verifyCashAppAfterSdkError, STRIPE_UNAVAILABLE_MESSAGE } from '@/lib/stripePay';
 import { useStripe } from '@stripe/stripe-react-native';
 import * as Haptics from 'expo-haptics';
 import { SkeletonList } from '@/components/Skeleton';
@@ -639,6 +639,37 @@ export function LiveFeedScreen({
         setConfirmingPurchase(true);
         const { error: cashErr } = await confirmPayment(intent.clientSecret, { paymentMethodType: 'CashApp' });
         if (cashErr) {
+          // The SDK error is not authoritative after the Cash App redirect.
+          // Trust the PaymentIntent / our purchase record before telling the
+          // buyer the payment failed (they may already have been charged).
+          if (finishingCashApp.current) return;
+          const verdict = await verifyCashAppAfterSdkError(retrievePaymentIntent, intent.clientSecret);
+          if (finishingCashApp.current) return;
+          let serverPaid = false;
+          if (verdict !== 'succeeded' && verdict !== 'processing') {
+            // Webhook may land a moment after the redirect; check our record.
+            for (let i = 0; i < 4 && !serverPaid; i++) {
+              try {
+                const st = await leadPaymentsApi.pollCardIntent(lead.id, intent.purchaseId);
+                if (st.status === 'paid') { serverPaid = true; break; }
+                if (await handleAlreadyOwnedResponse(lead, st)) return;
+                if (st.status === 'failed' || st.status === 'refunded') break;
+              } catch { /* keep checking */ }
+              await new Promise((res) => setTimeout(res, 800));
+            }
+          }
+          if (serverPaid || verdict === 'succeeded' || verdict === 'processing') {
+            await finishCashAppPurchase(lead, intent.purchaseId);
+            return;
+          }
+          if (verdict === 'pending') {
+            // Not settled either way. Do not claim failure: keep the payment
+            // pending so the foreground check can finish it, and tell the buyer.
+            setConfirmingPurchase(false);
+            setPayRetryNote('Still confirming your Cash App payment. If you approved it, the lead will appear in My Leads shortly. Do not pay again.');
+            setModalLead(lead);
+            return;
+          }
           pendingCashApp.current = null;
           setConfirmingPurchase(false);
           reportPaymentSheetError(cashErr, 'cashapp', 'LiveFeed', intent.amountCents);
