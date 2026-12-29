@@ -155,7 +155,7 @@ function PushResponseHandler() {
         return;
       }
 
-      // Call reminder: open this purchased lead (phone + call button).
+      // Call reminder or recording-ready: open this purchased lead.
       if (isCallReminderNotification(data, title)) {
         queueCallReminder(
           parseCallReminderTarget(data),

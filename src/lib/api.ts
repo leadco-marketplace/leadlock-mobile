@@ -179,6 +179,13 @@ export const leadsApi = {
   /** Full call log for a purchase — every bridge call + its AI analysis. */
   getCalls: (purchaseId: string) =>
     request<CallLogEntry[]>(`/api/my-leads/calls?purchase_id=${encodeURIComponent(purchaseId)}`),
+  /** Recordings for a purchased lead — duration, direction, proxied audio URL, optional transcript. */
+  getRecordings: (opts: { leadId?: string; purchaseId?: string }) => {
+    const q = opts.leadId
+      ? `lead_id=${encodeURIComponent(opts.leadId)}`
+      : `purchase_id=${encodeURIComponent(opts.purchaseId ?? '')}`;
+    return request<LeadRecordingsResponse>(`/api/my-leads/recordings?${q}`);
+  },
   unlock: (id: string)                 => request<UnlockResult>(`/api/leads/${id}/unlock`, { method: 'POST' }),
 };
 
@@ -223,7 +230,27 @@ export interface CallLogEntry {
     confidence: number | null;
     summary: string | null;
     appointment_details: string | null;
+    transcript?: string | null;
   } | null;
+}
+
+export interface LeadRecording {
+  call_id: string;
+  status: string;
+  duration_seconds: number | null;
+  started_at: string;
+  ended_at: string | null;
+  direction: 'outbound' | 'callback' | 'unknown';
+  audio_url: string;
+  expires_at: string | null;
+  transcript: string | null;
+}
+
+export interface LeadRecordingsResponse {
+  lead_id: string;
+  purchase_id: string;
+  lead_code: string | null;
+  recordings: LeadRecording[];
 }
 
 // ── In-app card / Apple Pay / Google Pay purchase ───────────────────────────
