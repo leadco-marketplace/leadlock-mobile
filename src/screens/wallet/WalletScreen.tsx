@@ -14,7 +14,7 @@ import { walletApi, type BonusOffer, type CashAppStatus, type SavedCard, type Wa
 import { buyerPayMethods, paymentMethodsFrom } from '@/lib/payMethods';
 import { FreeLeadCard } from '@/components/FreeLeadCard';
 import { TourTarget } from '@/components/TourTarget';
-import { ensureStripe, walletPaySheetOptions, cardDepositMethod, waitForPaymentIntent, cashAppFailureMessage, paymentSheetCustomer, STRIPE_UNAVAILABLE_MESSAGE } from '@/lib/stripePay';
+import { ensureStripe, walletPaySheetOptions, cardDepositMethod, waitForPaymentIntent, cashAppFailureMessage, cashAppSdkErrorStillPending, verifyCashAppAfterSdkError, paymentSheetCustomer, STRIPE_UNAVAILABLE_MESSAGE } from '@/lib/stripePay';
 import { Colors, FontSize, Spacing, Radius } from '@/theme';
 import { nabbitAlert } from '@/components/NabbitModal';
 
@@ -111,16 +111,66 @@ export function WalletScreen() {
       if (method === 'cashapp') {
         const { error: cashErr } = await confirmPayment(intent.clientSecret, { paymentMethodType: 'CashApp' });
         if (cashErr) {
-          reportPaymentSheetError(cashErr, 'cashapp', 'Wallet', amountCents);
-          setRetryNote(`${cashAppFailureMessage(cashErr)} Try again or choose another method.`);
-          return;
+          // The SDK error is not authoritative after the Cash App redirect.
+          setDepositPending(true);
+          const verdict = await verifyCashAppAfterSdkError(retrievePaymentIntent, intent.clientSecret);
+          let creditedAfterError = false;
+          if (verdict !== 'succeeded' && verdict !== 'processing') {
+            for (let i = 0; i < 4 && !creditedAfterError; i++) {
+              const summary = await walletApi.summary().catch(() => null);
+              if (summary && summary.balanceCents > balanceBefore) { creditedAfterError = true; break; }
+              await new Promise((resolve) => setTimeout(resolve, 800));
+            }
+          }
+          if (!(creditedAfterError || verdict === 'succeeded' || verdict === 'processing')) {
+            if (cashAppSdkErrorStillPending(verdict, cashErr)) {
+              setRetryNote('Still confirming your Cash App payment. If you approved it, your balance will update shortly. Do not pay again.');
+              let settled = false;
+              let failed = false;
+              for (let i = 0; i < 16 && !settled && !failed; i++) {
+                try {
+                  const { paymentIntent } = await retrievePaymentIntent(intent.clientSecret);
+                  const piStatus = paymentIntent?.status;
+                  if (piStatus === 'Succeeded' || piStatus === 'Processing') { settled = true; break; }
+                  if (piStatus === 'Canceled' || piStatus === 'RequiresPaymentMethod') { failed = true; break; }
+                  const summary = await walletApi.summary().catch(() => null);
+                  if (summary && summary.balanceCents > balanceBefore) { settled = true; break; }
+                } catch { /* keep checking */ }
+                await new Promise((resolve) => setTimeout(resolve, 1000));
+              }
+              if (failed) {
+                setDepositPending(false);
+                reportPaymentSheetError(cashErr, 'cashapp', 'Wallet', amountCents);
+                setRetryNote(`${cashAppFailureMessage(cashErr)} Try again or choose another method.`);
+                return;
+              }
+              if (!settled) {
+                const summary = await walletApi.summary().catch(() => null);
+                if (summary && summary.balanceCents > balanceBefore) settled = true;
+              }
+              if (!settled) {
+                await load();
+                setDepositPending(false);
+                setRetryNote('Still confirming your Cash App payment. If you approved it, your balance will update shortly. Do not pay again.');
+                return;
+              }
+            } else {
+              setDepositPending(false);
+              reportPaymentSheetError(cashErr, 'cashapp', 'Wallet', amountCents);
+              setRetryNote(`${cashAppFailureMessage(cashErr)} Try again or choose another method.`);
+              return;
+            }
+          }
         }
         setDepositPending(true);
         const outcome = await waitForPaymentIntent(retrievePaymentIntent, intent.clientSecret);
         if (outcome === 'canceled' || outcome === 'failed') {
-          setDepositPending(false);
-          setRetryNote('Cash App payment was not completed. Try again or choose another method.');
-          return;
+          const summary = await walletApi.summary().catch(() => null);
+          if (!(summary && summary.balanceCents > balanceBefore)) {
+            setDepositPending(false);
+            setRetryNote('Cash App payment was not completed. Try again or choose another method.');
+            return;
+          }
         }
         let credited = false;
         for (let i = 0; i < 12; i++) {
