@@ -21,6 +21,7 @@ import { openPhoneVerification } from '@/lib/openPhoneVerification';
 import { JobResultCard } from '@/components/JobResultCard';
 import { isFreeLeadPurchase } from '@/lib/freeLead';
 import { ReportProblemLink } from '@/components/ReportProblemSheet';
+import { trackLeadEngagement } from '@/lib/leadEngagement';
 
 const BASE = (Constants.expoConfig?.extra?.apiBaseUrl as string) ?? 'https://www.nabbitmarketplace.com';
 
@@ -1135,6 +1136,7 @@ export function LeadDetailScreen() {
   }
 
   useEffect(() => {
+    trackLeadEngagement(leadId, 'lead_viewed', { source: 'mobile_lead_detail' });
     loadLead();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leadId, purchaseId]);
