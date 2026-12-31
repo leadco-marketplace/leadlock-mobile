@@ -8,13 +8,23 @@ export function isPlatformPaySuccessStatus(status: PlatformPayIntentStatus): boo
 
 export function platformPayNeedsNextAction(
   status: PlatformPayIntentStatus,
+  _error?: { code?: string; message?: string; declineCode?: string; stripeErrorCode?: string } | null,
+): boolean {
+  // Only an open requires_action intent can still show a 3DS challenge.
+  // authentication_required on a failed Google Pay intent means Stripe already
+  // declined because that wallet token cannot complete 3DS.
+  return status === 'RequiresAction';
+}
+
+export function platformPayAuthenticationDeclined(
+  status: PlatformPayIntentStatus,
   error?: { code?: string; message?: string; declineCode?: string; stripeErrorCode?: string } | null,
 ): boolean {
-  if (status === 'RequiresAction') return true;
+  if (status === 'RequiresAction') return false;
   const blob = [error?.code, error?.declineCode, error?.stripeErrorCode, error?.message]
     .filter(Boolean)
     .join(' ');
-  return /requires_action|authentication_required/i.test(blob);
+  return /authentication_required|requires authentication/i.test(blob);
 }
 
 export function googlePayTestEnvFor(input: {
@@ -38,8 +48,8 @@ export function platformPayFailureMessage(input: {
   }
   if (input.authenticationRequired) {
     return input.offerCard === false
-      ? 'This card needs bank authentication before Google Pay can finish. You were not charged. Try Google Pay again.'
-      : 'This card needs bank authentication before Google Pay can finish. You were not charged. Try Google Pay again, or tap Pay with card.';
+      ? 'Google Pay could not finish this card’s bank check. You were not charged. Try a different card in Google Pay.'
+      : 'Google Pay could not finish this card’s bank check. You were not charged. Tap Pay with card to continue.';
   }
   return input.offerCard === false
     ? 'Google Pay did not complete. You were not charged. Try again or choose another method.'

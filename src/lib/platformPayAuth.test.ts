@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   googlePayTestEnvFor,
   isPlatformPaySuccessStatus,
+  platformPayAuthenticationDeclined,
   platformPayFailureMessage,
   platformPayNeedsNextAction,
 } from './platformPayAuth.ts';
@@ -12,14 +13,14 @@ describe('platformPayNeedsNextAction', () => {
     assert.equal(platformPayNeedsNextAction('RequiresAction'), true);
   });
 
-  it('runs 3DS when Google Pay returns authentication_required', () => {
+  it('does not start a challenge after Google Pay already declined authentication_required', () => {
     assert.equal(
       platformPayNeedsNextAction('RequiresPaymentMethod', {
         code: 'Failed',
         message: 'This payment requires authentication',
         declineCode: 'authentication_required',
       }),
-      true,
+      false,
     );
   });
 
@@ -48,6 +49,16 @@ describe('googlePayTestEnvFor', () => {
 describe('platformPayFailureMessage', () => {
   it('tells the buyer to pay with card after a 3DS failure', () => {
     assert.match(platformPayFailureMessage({ authenticationRequired: true }), /Pay with card/);
+  });
+
+  it('treats a failed Google Pay authentication_required result as a decline', () => {
+    assert.equal(
+      platformPayAuthenticationDeclined('RequiresPaymentMethod', {
+        code: 'Failed',
+        declineCode: 'authentication_required',
+      }),
+      true,
+    );
   });
 
   it('does not claim success wording on cancel', () => {

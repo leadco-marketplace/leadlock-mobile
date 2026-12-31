@@ -4,6 +4,7 @@ import { initStripe, PlatformPay } from '@stripe/stripe-react-native';
 import {
   googlePayTestEnvFor,
   isPlatformPaySuccessStatus,
+  platformPayAuthenticationDeclined,
   platformPayFailureMessage,
   platformPayNeedsNextAction,
 } from '@/lib/platformPayAuth';
@@ -266,7 +267,7 @@ export async function confirmPlatformPayWithAuth(input: {
     canceled,
     message: platformPayFailureMessage({
       canceled,
-      authenticationRequired: platformPayNeedsNextAction(status, error),
+      authenticationRequired: platformPayAuthenticationDeclined(status, error),
       offerCard: input.offerCard,
     }),
     error,
