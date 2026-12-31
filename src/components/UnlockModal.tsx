@@ -105,7 +105,11 @@ export function UnlockModal({
       onRequestClose={handleCancel}
     >
       <View style={styles.overlay}>
-        <View style={[styles.sheet, { backgroundColor: Colors.panel }]}>
+        <ScrollView
+          style={[styles.sheet, { backgroundColor: Colors.panel }]}
+          contentContainerStyle={{ gap: Spacing.md, paddingBottom: Spacing.xxl }}
+          keyboardShouldPersistTaps="handled"
+        >
           {/* ── Header ─────────────────────────────────────── */}
           <View style={styles.header}>
             <View style={{ flex: 1 }}>
@@ -276,7 +280,9 @@ export function UnlockModal({
             ) : null}
           </View>
           {retryNote ? (
-            <Text style={{ color: Colors.foreground, fontWeight: '700', fontSize: FontSize.sm }}>{retryNote}</Text>
+            <View style={{ backgroundColor: 'rgba(248,113,113,0.12)', borderColor: 'rgba(248,113,113,0.45)', borderWidth: 1, borderRadius: Radius.md, padding: Spacing.sm + 4 }}>
+              <Text style={{ color: Colors.foreground, fontWeight: '700', fontSize: FontSize.sm }}>{retryNote}</Text>
+            </View>
           ) : null}
           {!isFree && onPayCard ? (
             <PaymentButtons
@@ -302,7 +308,7 @@ export function UnlockModal({
               onCard={() => handleCard()}
             />
           ) : null}
-        </View>
+        </ScrollView>
       </View>
     </Modal>
   );
@@ -318,8 +324,7 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: Radius.xxl,
     borderTopRightRadius: Radius.xxl,
     padding: Spacing.lg,
-    gap: Spacing.md,
-    paddingBottom: Spacing.xxl,
+    maxHeight: '92%',
   },
   header: {
     flexDirection: 'row',

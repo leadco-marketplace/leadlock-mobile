@@ -7,7 +7,7 @@ import { PaymentButtons } from '@/components/PaymentButtons';
 import { nabbitAlert } from '@/components/NabbitModal';
 import { walletApi, type BonusOffer, type CashAppStatus } from '@/api/wallet';
 import { buyerPayMethods, paymentMethodsFrom } from '@/lib/payMethods';
-import { ensureStripe, walletPaySheetOptions, cardDepositMethod, waitForPaymentIntent, cashAppFailureMessage, cashAppSdkErrorStillPending, verifyCashAppAfterSdkError, platformPayParams, paymentSheetCustomer, STRIPE_UNAVAILABLE_MESSAGE } from '@/lib/stripePay';
+import { ensureStripe, walletPaySheetOptions, cardDepositMethod, waitForPaymentIntent, cashAppFailureMessage, cashAppSdkErrorStillPending, verifyCashAppAfterSdkError, confirmPlatformPayWithAuth, paymentSheetCustomer, STRIPE_UNAVAILABLE_MESSAGE } from '@/lib/stripePay';
 import { formatMoney } from '@/lib/money';
 import { errorCodeOf, reportClientEvent, reportPaymentSheetError } from '@/lib/clientEvents';
 import { routeIfPhoneUnverified } from '@/lib/openPhoneVerification';
@@ -39,7 +39,7 @@ export function TopUpSheet({
   onDeposited: () => void;
 }) {
   useTheme();
-  const { initPaymentSheet, presentPaymentSheet, confirmPayment, confirmPlatformPayPayment, retrievePaymentIntent } = useStripe();
+  const { initPaymentSheet, presentPaymentSheet, confirmPayment, confirmPlatformPayPayment, retrievePaymentIntent, handleNextAction } = useStripe();
   const [offer, setOffer] = useState<BonusOffer | null>(null);
   const [status, setStatus] = useState<CashAppStatus | null>(null);
   const [selected, setSelected] = useState(10000);
@@ -240,15 +240,23 @@ export function TopUpSheet({
       }
 
       if (kind === 'wallet') {
-        const { error: walletErr } = await confirmPlatformPayPayment(
-          intent.clientSecret,
-          platformPayParams(amountCents, 'Nabbit Marketplace'),
-        );
-        if (walletErr) {
-          reportPaymentSheetError(walletErr, 'platform_pay', 'TopUpSheet', amountCents);
-          setRetryNote(walletErr.code === 'Canceled'
-            ? 'Payment canceled. Try again or choose another method.'
-            : 'Payment not completed. Try again or choose another method.');
+        const walletResult = await confirmPlatformPayWithAuth({
+          clientSecret: intent.clientSecret,
+          amountCents,
+          label: 'Nabbit Marketplace',
+          publishableKey: intent.publishableKey,
+          offerCard: true,
+          confirmPlatformPayPayment,
+          retrievePaymentIntent,
+          handleNextAction,
+        });
+        if (!walletResult.ok) {
+          reportPaymentSheetError(walletResult.error ?? { code: 'Failed' }, 'platform_pay', 'TopUpSheet', amountCents);
+          setRetryNote(walletResult.message);
+          nabbitAlert(
+            walletResult.canceled ? 'Payment canceled' : 'Google Pay not completed',
+            walletResult.message,
+          );
           return;
         }
       } else {
