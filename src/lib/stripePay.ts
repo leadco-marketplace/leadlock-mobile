@@ -1,6 +1,13 @@
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { initStripe, PlatformPay } from '@stripe/stripe-react-native';
+import {
+  googlePayTestEnvFor,
+  isPlatformPaySuccessStatus,
+  platformPayAuthenticationDeclined,
+  platformPayFailureMessage,
+  platformPayNeedsNextAction,
+} from '@/lib/platformPayAuth';
 
 export const STRIPE_MERCHANT_ID =
   (Constants.expoConfig?.extra?.stripeMerchantId as string) ?? 'merchant.com.leadco.marketplace';
@@ -65,10 +72,13 @@ export async function ensureStripe(publishableKey?: string | null): Promise<bool
   }
 }
 
-/** Google Pay test environment on local dev and on the Nabbit Test build. */
-export function googlePayTestEnv(): boolean {
-  const base = String(Constants.expoConfig?.extra?.apiBaseUrl ?? '');
-  return __DEV__ || base.includes('test.');
+/** Google Pay TEST when Stripe is in test mode; production Google Pay with a live key. */
+export function googlePayTestEnv(publishableKey?: string | null): boolean {
+  return googlePayTestEnvFor({
+    dev: __DEV__,
+    apiBaseUrl: String(Constants.expoConfig?.extra?.apiBaseUrl ?? ''),
+    publishableKey: publishableKey ?? configuredStripePublishableKey(),
+  });
 }
 
 export function walletPaySheetOptions(kind: 'payment' | 'setup' = 'payment') {
@@ -152,7 +162,11 @@ export function cardDepositMethod(): 'applepay' | 'googlepay' {
   return Platform.OS === 'ios' ? 'applepay' : 'googlepay';
 }
 
-export function platformPayParams(amountCents: number, label: string): PlatformPay.ConfirmParams {
+export function platformPayParams(
+  amountCents: number,
+  label: string,
+  publishableKey?: string | null,
+): PlatformPay.ConfirmParams {
   const amount = (amountCents / 100).toFixed(2);
   return {
     applePay: {
@@ -161,12 +175,101 @@ export function platformPayParams(amountCents: number, label: string): PlatformP
       cartItems: [{ label, amount, paymentType: PlatformPay.PaymentType.Immediate }],
     },
     googlePay: {
-      testEnv: googlePayTestEnv(),
+      testEnv: googlePayTestEnv(publishableKey),
       merchantCountryCode: 'US',
       currencyCode: 'USD',
       merchantName: 'Nabbit Marketplace',
       label,
       amount: amountCents,
     },
+  };
+}
+
+type PlatformPaySdkError = {
+  code?: string;
+  message?: string;
+  declineCode?: string;
+  stripeErrorCode?: string;
+} | null | undefined;
+
+type RetrieveIntent = (clientSecret: string) => Promise<{
+  paymentIntent?: { status?: string } | null;
+  error?: { message?: string } | null;
+}>;
+
+/**
+ * Confirm Apple Pay / Google Pay, then finish 3DS if Stripe still needs it.
+ * Google Pay TEST cards such as Visa ••3253 require a challenge after the sheet.
+ */
+export async function confirmPlatformPayWithAuth(input: {
+  clientSecret: string;
+  amountCents: number;
+  label: string;
+  publishableKey?: string | null;
+  offerCard?: boolean;
+  confirmPlatformPayPayment: (
+    clientSecret: string,
+    params: PlatformPay.ConfirmParams,
+  ) => Promise<{ error?: PlatformPaySdkError; paymentIntent?: { status?: string } | null }>;
+  retrievePaymentIntent: RetrieveIntent;
+  handleNextAction: (
+    clientSecret: string,
+    returnURL?: string,
+  ) => Promise<{ error?: PlatformPaySdkError; paymentIntent?: { status?: string } | null }>;
+}): Promise<{ ok: true } | { ok: false; canceled: boolean; message: string; error?: PlatformPaySdkError }> {
+  const { error, paymentIntent } = await input.confirmPlatformPayPayment(
+    input.clientSecret,
+    platformPayParams(input.amountCents, input.label, input.publishableKey),
+  );
+
+  let status = paymentIntent?.status;
+  if (!status) {
+    try {
+      status = (await input.retrievePaymentIntent(input.clientSecret)).paymentIntent?.status;
+    } catch {
+      status = undefined;
+    }
+  }
+
+  if (!error && isPlatformPaySuccessStatus(status)) return { ok: true };
+  // GooglePayLauncher.Completed with no SDK error is success unless 3DS is still open.
+  if (!error && status !== 'RequiresAction') return { ok: true };
+
+  if (platformPayNeedsNextAction(status, error)) {
+    const next = await input.handleNextAction(input.clientSecret, stripeReturnURL());
+    const nextStatus = next.paymentIntent?.status
+      ?? (await input.retrievePaymentIntent(input.clientSecret).catch(() => ({ paymentIntent: null }))).paymentIntent?.status;
+    if (!next.error && isPlatformPaySuccessStatus(nextStatus)) return { ok: true };
+    if (!next.error && nextStatus === 'RequiresConfirmation') {
+      // 3DS finished; Stripe may still need a moment before Succeeded.
+      for (let i = 0; i < 6; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        const polled = (await input.retrievePaymentIntent(input.clientSecret).catch(() => ({ paymentIntent: null }))).paymentIntent?.status;
+        if (isPlatformPaySuccessStatus(polled)) return { ok: true };
+        if (polled === 'RequiresPaymentMethod' || polled === 'Canceled') break;
+      }
+    }
+    return {
+      ok: false,
+      canceled: next.error?.code === 'Canceled',
+      message: platformPayFailureMessage({
+        canceled: next.error?.code === 'Canceled',
+        authenticationRequired: true,
+        offerCard: input.offerCard,
+      }),
+      error: next.error ?? error,
+    };
+  }
+
+  const canceled = error?.code === 'Canceled';
+  return {
+    ok: false,
+    canceled,
+    message: platformPayFailureMessage({
+      canceled,
+      authenticationRequired: platformPayAuthenticationDeclined(status, error),
+      offerCard: input.offerCard,
+    }),
+    error,
   };
 }

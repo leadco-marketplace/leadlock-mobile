@@ -9,7 +9,7 @@ import { leadsApi, paymentsApi, preferencesApi, Lead, Preference, BuyerLocation,
 import { walletApi, type BonusOffer } from '@/api/wallet';
 import { buyerPayMethods, paymentMethodsFrom } from '@/lib/payMethods';
 import { leadPaymentsApi } from '@/api/payments';
-import { ensureStripe, walletPaySheetOptions, platformPayParams, paymentSheetCustomer, verifyCashAppAfterSdkError, cashAppSdkErrorStillPending, STRIPE_UNAVAILABLE_MESSAGE } from '@/lib/stripePay';
+import { ensureStripe, walletPaySheetOptions, confirmPlatformPayWithAuth, paymentSheetCustomer, verifyCashAppAfterSdkError, cashAppSdkErrorStillPending, STRIPE_UNAVAILABLE_MESSAGE } from '@/lib/stripePay';
 import { useStripe } from '@stripe/stripe-react-native';
 import * as Haptics from 'expo-haptics';
 import { SkeletonList } from '@/components/Skeleton';
@@ -66,7 +66,7 @@ export function LiveFeedScreen({
   onSegment?: (segment: BuySegment) => void;
 } = {}) {
   const { profile, refreshProfile, isGuest, signOut, exitGuestToSignup } = useAuth();
-  const { initPaymentSheet, presentPaymentSheet, confirmPlatformPayPayment, confirmPayment, retrievePaymentIntent } = useStripe();
+  const { initPaymentSheet, presentPaymentSheet, confirmPlatformPayPayment, confirmPayment, retrievePaymentIntent, handleNextAction } = useStripe();
   const navigation  = useNavigation<any>();
   const route       = useRoute<RouteProp<{ LiveFeed: LiveFeedRouteParams }, 'LiveFeed'>>();
 
@@ -741,16 +741,24 @@ export function LiveFeedScreen({
       }
 
       if (kind === 'wallet') {
-        const { error: walletErr } = await confirmPlatformPayPayment(
-          intent.clientSecret,
-          platformPayParams(intent.amountCents, 'Nabbit Marketplace'),
-        );
-        if (walletErr) {
-          reportPaymentSheetError(walletErr, 'platform_pay', 'LiveFeed', intent.amountCents);
-          setPayRetryNote(walletErr.code === 'Canceled'
-            ? 'Payment canceled. Try again or choose another method.'
-            : 'Payment not completed. Try again or choose another method.');
+        const walletResult = await confirmPlatformPayWithAuth({
+          clientSecret: intent.clientSecret,
+          amountCents: intent.amountCents,
+          label: 'Nabbit Marketplace',
+          publishableKey: intent.publishableKey,
+          offerCard: true,
+          confirmPlatformPayPayment,
+          retrievePaymentIntent,
+          handleNextAction,
+        });
+        if (!walletResult.ok) {
+          reportPaymentSheetError(walletResult.error ?? { code: 'Failed' }, 'platform_pay', 'LiveFeed', intent.amountCents);
+          setPayRetryNote(walletResult.message);
           setModalLead(lead);
+          nabbitAlert(
+            walletResult.canceled ? 'Payment canceled' : 'Google Pay not completed',
+            walletResult.message,
+          );
           return;
         }
       } else {
