@@ -2,6 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, Platform, ActivityIndicator } from 'react-native';
 import { PlatformPay, PlatformPayButton, isPlatformPaySupported } from '@stripe/stripe-react-native';
 import { ensureStripe, googlePayTestEnv } from '@/lib/stripePay';
+import {
+  GOOGLE_PAY_BUTTON_HEIGHT,
+  GOOGLE_PAY_CLEAR_SPACE,
+  googlePayButtonTone,
+} from '@/lib/googlePayButton';
+import { useTheme } from '@/contexts/ThemeContext';
 import { Colors, FontSize, Radius, Spacing } from '@/theme';
 
 export function PaymentButtons({
@@ -25,6 +31,7 @@ export function PaymentButtons({
   onCashApp?: () => void;
   onCard: () => void;
 }) {
+  const { mode } = useTheme();
   const [walletReady, setWalletReady] = useState(false);
 
   useEffect(() => {
@@ -51,21 +58,32 @@ export function PaymentButtons({
   }, []);
 
   const blocked = !!disabled || !!busy;
+  const androidGooglePay = Platform.OS === 'android';
+  const walletAppearance = androidGooglePay && googlePayButtonTone(mode) === 'white'
+    ? PlatformPay.ButtonStyle.White
+    : PlatformPay.ButtonStyle.Black;
+  const walletType = Platform.OS === 'ios'
+    ? (walletLabel === 'topup' ? PlatformPay.ButtonType.TopUp : PlatformPay.ButtonType.Buy)
+    : (walletLabel === 'buy' ? PlatformPay.ButtonType.Buy : PlatformPay.ButtonType.Pay);
 
   return (
     <View style={{ gap: Spacing.sm }}>
       {busy ? <ActivityIndicator color={Colors.accent} /> : null}
       {showWallet && walletReady ? (
-        <PlatformPayButton
-          onPress={onWalletPay}
-          disabled={blocked}
-          type={Platform.OS === 'ios'
-            ? (walletLabel === 'topup' ? PlatformPay.ButtonType.TopUp : PlatformPay.ButtonType.Buy)
-            : PlatformPay.ButtonType.Pay}
-          appearance={PlatformPay.ButtonStyle.Black}
-          borderRadius={Radius.md}
-          style={{ width: '100%', height: 48, opacity: blocked ? 0.5 : 1 }}
-        />
+        <View
+          style={{
+            width: '100%',
+            paddingVertical: GOOGLE_PAY_CLEAR_SPACE,
+          }}
+        >
+          <PlatformPayButton
+            onPress={onWalletPay}
+            disabled={blocked}
+            type={walletType}
+            appearance={walletAppearance}
+            style={{ width: '100%', height: GOOGLE_PAY_BUTTON_HEIGHT }}
+          />
+        </View>
       ) : null}
       {showCashApp && onCashApp ? (
         <TouchableOpacity
@@ -75,7 +93,7 @@ export function PaymentButtons({
           accessibilityRole="button"
           accessibilityLabel="Cash App Pay"
           style={{
-            height: 48,
+            height: GOOGLE_PAY_BUTTON_HEIGHT,
             borderRadius: Radius.md,
             backgroundColor: '#00D64F',
             alignItems: 'center',
@@ -99,7 +117,7 @@ export function PaymentButtons({
         accessibilityRole="button"
         accessibilityLabel="Pay with card"
         style={{
-          height: 48,
+          height: GOOGLE_PAY_BUTTON_HEIGHT,
           borderRadius: Radius.md,
           borderWidth: 1,
           borderColor: Colors.border2,
